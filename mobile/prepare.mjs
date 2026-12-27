@@ -1,0 +1,11 @@
+import {cpSync,readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+process.chdir(fileURLToPath(new URL('.',import.meta.url)));
+const page=readFileSync('../.next/server/app/index.html','utf8');
+if(!page.includes('/_next/static/'))throw Error("Compile a interface primeiro");
+rmSync('www/_next',{recursive:true,force:true});
+mkdirSync('www',{recursive:true});
+cpSync('../.next/static','www/_next/static',{recursive:true});
+for(const icon of [192,512])cpSync('../public/loja-'+icon+'.png','www/loja-'+icon+'.png');
+cpSync('../.next/server/app/manifest.webmanifest.body','www/manifest.webmanifest');
+writeFileSync('www/index.html',page.replace('</body>',`<script>window.print=()=>window.Capacitor.Plugins.StorePrint.print().catch(()=>alert('Impressão indisponível. Verifique o serviço de impressão do Android.'))</script></body>`));

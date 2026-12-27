@@ -17,7 +17,7 @@ try {
     await page.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
       const response = await route.fetch({
-        url: "http://127.0.0.1:14312" + url.pathname.slice(4),
+        url: "http://127.0.0.1:14312" + url.pathname.slice(4) + url.search,
       });
       if (
         !lostReceipt &&
@@ -92,7 +92,16 @@ try {
     await page.locator("nav div button").nth(1).click();
     await page.locator(".tiles button").first().click();
     await page.getByText(/Disponível para adicionar: 1/).waitFor();
+    await page
+      .getByRole("button", { name: "Aumentar quantidade de Produto de teste" })
+      .waitFor();
+    await page
+      .getByRole("button", { name: "Diminuir quantidade de Produto de teste" })
+      .waitFor();
     await page.keyboard.press("F4");
+    await page.getByRole("dialog", { name: "Venda" }).waitFor();
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await page.locator(".dialog :focus").count());
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
     await page.getByText(/Sem confirmação/).waitFor();
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
@@ -121,6 +130,12 @@ try {
       if (width === 390)
         await page.getByRole("button", { name: "Menu", exact: true }).click();
       await page.locator("nav div button").nth(i).click();
+      if (i === 6) await page.getByText("Conciliação de cartões").waitFor();
+      if (i === 9) {
+        await page.getByText("Curva ABC por receita líquida").waitFor();
+        if (process.env.TEST_API === "isolated")
+          await page.getByText(/giro 30\.00×/).waitFor();
+      }
       await page.waitForTimeout(150);
       if (width === 390 && i === 0)
         await page.screenshot({ path: "dist/mobile.png", fullPage: true });

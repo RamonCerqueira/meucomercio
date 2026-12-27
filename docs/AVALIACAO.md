@@ -1,6 +1,6 @@
 # Meu Comércio • Avaliação de prontidão
 
-**96 de 100 para o escopo de uma loja de bairro, com conexão para login e sincronização.** Estimativa de produto de 27/12/2026, pelos pesos anteriores. Não mede disponibilidade nem certificação fiscal. A base anterior era 74. Os 22 pontos adicionais correspondem às entregas abaixo.
+**98 de 100 para o escopo de uma loja de bairro, com conexão para login e sincronização.** Estimativa funcional de 27/12/2026, pelos pesos anteriores. Não mede disponibilidade nem certificação fiscal. A base anterior era 74. Os 24 pontos adicionais correspondem às entregas abaixo.
 
 | Área | Antes | Agora | Evidência e limite |
 |---|---:|---:|---|
@@ -9,7 +9,11 @@
 | Caixa e financeiro | 11 | 15/15 | Turnos opcionais por operador e conciliação manual com taxa real por cartão. |
 | Uso no balcão | 13 | 13/15 | Simulação pelo navegador. Faltam impressora e leitor físicos e teste assistivo com leitor de tela. |
 | Continuidade | 10 | 15/15 | Cópias externas restauradas, verificação de saúde com incidentes e fila de vendas em dinheiro com revisão. Requer sessão aberta. Monitor local à VPS, chave ligada ao perfil Windows. |
-| Gestão e escala | 7 | 13/15 | Paginação por identificador, atualização incremental, soma do fechamento no banco, teste de volume, curva ABC e lucro por categoria. A primeira carga ainda percorre todas as páginas. Giro aproximado por estoque atual, sem média histórica. |
+| Gestão e escala | 7 | 15/15 | Paginação, atualização incremental, fechamento e indicadores no PostgreSQL, teste de volume, curva ABC, margem por categoria e giro pelo estoque médio diário. A primeira carga ainda percorre o histórico para as listagens e gráficos locais. |
+
+O giro usa as unidades vendidas líquidas e a média aritmética dos saldos de fechamento no período, incluindo hoje até a consulta, no fuso de São Paulo. Antes do cadastro o saldo é zero. Nos inventários novos fica registrada a diferença contada. Se faltar essa diferença em um inventário antigo que afete a média, a interface mostra histórico insuficiente. O teste isolado verifica fechamentos de 10 e 8 unidades, média 9 e lucro de 2 centavos.
+
+O [aplicativo Android](../mobile/README.md) foi compilado e assinado. A verificação do pacote não substitui o teste em aparelho, impressora ou leitor físico.
 
 ## Desempenho
 
@@ -18,7 +22,7 @@ Em schema descartável na VPS com 10.000 produtos e 100.000 lançamentos sintét
 ## Próximas validações
 
 1. Homologar impressão, leitor, teclado e leitor de tela em balcão real.
-2. Finalizar a agregação dos relatórios no banco e registrar estoques diários para o giro médio.
+2. Validar a instalação no Android e o fluxo de impressão com o serviço do fabricante.
 3. Simular perda da VPS e do perfil Windows, definir recuperação independente da chave e implantar monitoramento externo. Consulte [a rotina de continuidade](CONTINUIDADE.md).
 
 ## Como verificar
