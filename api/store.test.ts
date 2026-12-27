@@ -272,14 +272,14 @@ test("Venda, estoque, concorrência e caixa", async () => {
     };
     assert.equal((await save(db, settle)).amount, -20);
     await assert.rejects(save(db, settle), /conciliado/);
-    const key = randomUUID();
+    const reviewKey = randomUUID();
     const review = await persist(
       db,
       { kind: "Revisão", when: Date.now(), items: sale.items },
       identity,
-      key,
+      reviewKey,
     );
-    await assert.rejects(persist(db, sale, identity, key), /outros dados/);
+    await assert.rejects(persist(db, sale, identity, reviewKey), /outros dados/);
     const resolution = {
       kind: "Resolvida",
       reference: review.id,
