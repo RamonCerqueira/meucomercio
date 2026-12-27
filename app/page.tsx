@@ -711,7 +711,7 @@ export default function Home() {
             </div>
           );
         })}
-        <button className="exit" onClick={() => run({}, "logout")}>
+        <button className="exit" disabled={busy} onClick={() => run({}, "logout")}>
           <LogOut />
           Sair da loja
         </button>
