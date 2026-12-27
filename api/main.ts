@@ -107,7 +107,7 @@ class Store {
           throw new UnauthorizedException();
         return report(tx, session.shop, input.data.from, input.data.to);
       },
-      { isolationLevel: "RepeatableRead", timeout: 30000 },
+      { isolationLevel: "RepeatableRead", maxWait: 10000, timeout: 30000 },
     );
   }
   @Get("health") async health() {
