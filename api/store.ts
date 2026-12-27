@@ -219,6 +219,7 @@ export function save(
         cost: number;
         rebate?: number;
         category?: string;
+        delta?: number;
       }[] = [];
       if (a.kind === "Revisão") {
         label =
@@ -408,7 +409,15 @@ export function save(
         label = a.label;
       } else if (a.kind === "Cadastro") {
         const { kind, ...data } = a;
-        await tx.product.create({ data });
+        const product = await tx.product.create({ data });
+        items.push({
+          id: product.id,
+          name: product.name,
+          q: product.stock,
+          price: product.price,
+          cost: product.cost,
+          delta: product.stock,
+        });
         label = data.name + " • " + data.stock + " un.";
       } else if (a.kind === "Edição") {
         const { id, kind, ...data } = a;
@@ -509,7 +518,16 @@ export function save(
           if (sale && rebate >= q * price)
             throw new Invalid("Desconto excede o valor do item.");
           discount += rebate;
-          items.push({ id, name, q, price, cost: unitCost, category, rebate });
+          items.push({
+            id,
+            name,
+            q,
+            price,
+            cost: unitCost,
+            category,
+            rebate,
+            delta,
+          });
           amount += sale ? q * price : a.kind === "Compra" ? -q * unitCost : 0;
           margin += sale ? q * (price - cost) : 0;
         }

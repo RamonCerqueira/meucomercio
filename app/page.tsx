@@ -121,7 +121,7 @@ export default function Home() {
     [extras, more] = useState<number[]>([]);
   useEffect(() => {
     if (localStorage.paper === "58") paperSize("58");
-    if ("serviceWorker" in navigator)
+    if ("serviceWorker" in navigator && !("Capacitor" in window))
       void navigator.serviceWorker.register("/sw.js");
   }, []);
   useEffect(() => {
@@ -506,6 +506,49 @@ export default function Home() {
         "Compra avulsa";
     void run({ kind: modal, id: item?.id, reference: ref?.id, ...f });
   }
+  type Summary = {
+    revenue: number;
+    profit: number;
+    expenses: number;
+    sales: number;
+    products: {
+      id: number;
+      average: number | null;
+      sold: number;
+      revenue: number;
+    }[];
+    categories: Record<string, number>;
+  };
+  const [summary, setSummary] = useState<Summary>(),
+    [issue, reportError] = useState("");
+  const owner = dataIdentity();
+  useEffect(() => {
+    setSummary(undefined);
+    reportError("");
+    if (!data || data.me.posOnly || ![6, 9].includes(tab)) return;
+    if (!from || !to || from > to) {
+      reportError("Confira as datas do período.");
+      return;
+    }
+    const c = new AbortController();
+    fetch("/api/report?from=" + from + "&to=" + to, {
+      headers: { "x-identity": owner },
+      signal: c.signal,
+      cache: "no-store",
+    })
+      .then(async (r) => {
+        if (!r.ok) throw Error();
+        const result = await r.json();
+        if (!c.signal.aborted) setSummary(result);
+      })
+      .catch(() => {
+        if (!c.signal.aborted)
+          reportError(
+            "Relatório indisponível. Atualize a loja para tentar novamente.",
+          );
+      });
+    return () => c.abort();
+  }, [tab, from, to, data, owner]);
   if (!data)
     return (
       <Access
@@ -575,14 +618,7 @@ export default function Home() {
     sold = between(sales, from, to),
     recent = between(sales, ago(period - 1), day());
   const count = (a: Entry[]) => a.filter((e) => e.kind === "Venda").length;
-  const expenses = -sum(
-    rows.filter(
-      (e) =>
-        e.kind === "Despesa" ||
-        e.kind === "Conciliação" ||
-        (e.kind === "Baixa" && e.amount < 0),
-    ),
-  );
+  const expenses = summary?.expenses ?? 0;
   const balance = (e: Entry) =>
     e.kind === "Venda" &&
     entries.some((x) => x.reference === e.id && x.kind === "Estorno")
@@ -600,41 +636,12 @@ export default function Home() {
       .reduce((n, e) => n + balance(e), 0);
   const soon = bills.filter((e) => e.due <= ago(-7));
   const costStock = products.reduce((n, p) => n + p.cost * p.stock, 0);
-  const totals = new Map<number, { units: number; revenue: number }>();
-  const categories = new Map<string, number>();
   const catalog = new Map(products.map((p) => [p.id, p]));
-  for (const e of sold) {
-    const sign = e.kind === "Venda" ? 1 : -1;
-    const weight = e.items.reduce(
-      (s, i) => s + i.price * i.q - (i.rebate || 0),
-      0,
-    );
-    let gross = 0,
-      allocated = 0;
-    for (const i of e.items) {
-      gross += i.price * i.q - (i.rebate || 0);
-      const through = weight ? Math.round((gross / weight) * e.amount) : 0;
-      const net = through - allocated;
-      allocated = through;
-      const stat = totals.get(i.id) || { units: 0, revenue: 0 };
-      stat.units += sign * i.q;
-      stat.revenue += net;
-      totals.set(i.id, stat);
-      const group =
-        i.category || catalog.get(i.id)?.category || "Sem categoria";
-      categories.set(
-        group,
-        (categories.get(group) || 0) + net - sign * i.cost * i.q,
-      );
-    }
-  }
-  const rank = products
-    .map((p) => ({
-      ...p,
-      sold: totals.get(p.id)?.units || 0,
-      revenue: totals.get(p.id)?.revenue || 0,
-    }))
-    .sort((a, b) => b.sold - a.sold);
+  const categories = Object.entries(summary?.categories || {});
+  const rank = (summary?.products || []).flatMap((r) => {
+    const p = catalog.get(r.id);
+    return p ? [{ ...p, ...r }] : [];
+  });
   function qty(p: Product, d: number) {
     change({
       ...cart,
@@ -1405,12 +1412,17 @@ export default function Home() {
                           {p.stock - cart[p.id] <= p.minimum ? " · Repor" : ""}
                         </small>
                         <div className="actions">
-                          <button className="ghost" onClick={() => qty(p, -1)}>
+                          <button
+                            aria-label={"Diminuir quantidade de " + p.name}
+                            className="ghost"
+                            onClick={() => qty(p, -1)}
+                          >
                             <Minus />
                           </button>
                           {cart[p.id]}
                           <button
                             className="ghost"
+                            aria-label={"Aumentar quantidade de " + p.name}
                             disabled={cart[p.id] >= p.stock}
                             onClick={() => qty(p, 1)}
                           >
@@ -1478,24 +1490,23 @@ export default function Home() {
               )}
             </>
           )}
-          {[6, 9].includes(tab) && (
+          {[6, 9].includes(tab) && !summary && (
+            <p role="status">{issue || "Calculando relatório…"}</p>
+          )}
+          {[6, 9].includes(tab) && summary && (
             <>
               <Stats
                 values={[
                   [
                     "Faturamento",
-                    sum(sold),
-                    count(sold) === 1 ? "1 venda" : count(sold) + " vendas",
+                    summary.revenue,
+                    summary.sales === 1 ? "1 venda" : summary.sales + " vendas",
                   ],
-                  [
-                    "Lucro bruto",
-                    sum(sold, "margin"),
-                    "Após custo dos produtos",
-                  ],
+                  ["Lucro bruto", summary.profit, "Após custo dos produtos"],
                   ["Despesas", expenses, "Inclui contas pagas"],
                   [
                     "Resultado estimado",
-                    sum(sold, "margin") - expenses,
+                    summary.profit - expenses,
                     "Lucro bruto − despesas",
                   ],
                 ]}
@@ -1585,8 +1596,8 @@ export default function Home() {
                     <section>
                       <h3>Curva ABC por receita líquida</h3>
                       <p>
-                        A até 80% · B até 95% · C restante. Giro aproximado em
-                        unidades vendidas por estoque atual.
+                        A até 80% · B até 95% · C restante. Giro = unidades
+                        vendidas líquidas ÷ estoque médio diário até hoje.
                       </p>
                       {(() => {
                         const list = rank
@@ -1594,7 +1605,7 @@ export default function Home() {
                           .sort((a, b) => b.revenue - a.revenue);
                         const all = list.reduce((n, p) => n + p.revenue, 0);
                         let acc = 0;
-                        return list.slice(0, 50).map((p) => {
+                        return list.map((p) => {
                           const share = acc / all;
                           acc += p.revenue;
                           return (
@@ -1605,9 +1616,15 @@ export default function Home() {
                                 <small>
                                   {" "}
                                   ·{" "}
-                                  {p.stock
-                                    ? (p.sold / p.stock).toFixed(2) + "×"
-                                    : "sem estoque"}
+                                  {p.average && p.average > 0
+                                    ? "média " +
+                                      p.average.toFixed(2) +
+                                      " · giro " +
+                                      (p.sold / p.average).toFixed(2) +
+                                      "×"
+                                    : p.average === null
+                                      ? "histórico insuficiente"
+                                      : "sem saldo médio"}
                                 </small>
                               </span>
                               <b>{money(p.revenue)}</b>
@@ -1618,7 +1635,9 @@ export default function Home() {
                     </section>
                     <section>
                       <h3>Ticket médio</h3>
-                      <strong>{money(sum(sold) / (count(sold) || 1))}</strong>
+                      <strong>
+                        {money(summary.revenue / (summary.sales || 1))}
+                      </strong>
                       <h3>Produtos mais vendidos</h3>
                       {rank
                         .filter((p) => p.sold > 0)

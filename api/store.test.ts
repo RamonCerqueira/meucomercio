@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
 import { scope, manage, provision, verify } from "./team";
+import { report } from "./report";
 import { save as persist, Invalid } from "./store";
 test("Venda, estoque, concorrência e caixa", async () => {
   const url = new URL(process.env.DATABASE_URL!);
@@ -160,6 +161,34 @@ test("Venda, estoque, concorrência e caixa", async () => {
       tenant,
     );
     await assert.rejects(persist(db, sale, tenant), Invalid);
+    const pid = await db.$transaction(async (tx) => {
+      await scope(tx, other.id);
+      return (await tx.product.findFirstOrThrow()).id;
+    });
+    await persist(
+      db,
+      { kind: "Compra", id: pid, q: 9, cost: 1, method: "Pix", label: "Teste" },
+      tenant,
+    );
+    await persist(
+      db,
+      { kind: "Venda", items: [{ id: pid, q: 2, price: 2 }], method: "Pix" },
+      tenant,
+    );
+    await db.$transaction(async (tx) => {
+      await scope(tx, other.id);
+      await tx.$executeRaw`UPDATE entries SET created=CASE WHEN kind='Venda' THEN '2024-03-02 12:00:00+00'::timestamptz ELSE '2024-03-01 12:00:00+00'::timestamptz END WHERE shop=${other.id}`;
+      const data = (await report(
+        tx,
+        other.id,
+        "2024-03-01",
+        "2024-03-02",
+      )) as any;
+      assert.equal(data.revenue, 4);
+      assert.equal(data.profit, 2);
+      assert.equal(data.products[0].average, 9);
+      assert.equal(data.categories["Sem categoria"], 2);
+    });
     assert.equal(
       await db.$transaction(async (tx) => {
         await scope(tx, other.id);
@@ -279,7 +308,10 @@ test("Venda, estoque, concorrência e caixa", async () => {
       identity,
       reviewKey,
     );
-    await assert.rejects(persist(db, sale, identity, reviewKey), /outros dados/);
+    await assert.rejects(
+      persist(db, sale, identity, reviewKey),
+      /outros dados/,
+    );
     const resolution = {
       kind: "Resolvida",
       reference: review.id,

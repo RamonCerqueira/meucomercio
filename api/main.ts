@@ -15,6 +15,7 @@ import { NestFactory } from "@nestjs/core";
 import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "crypto";
 import { Invalid, save } from "./store";
+import { report } from "./report";
 import { ZodError } from "zod";
 import {
   scope,
@@ -88,6 +89,27 @@ function invalid(e: any): never {
 }
 @Controller()
 class Store {
+  @Get("report") async summary(
+    @Req() r: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const session = auth(r);
+    res.set("Cache-Control", "no-store");
+    const input = z
+      .object({ from: z.iso.date(), to: z.iso.date() })
+      .safeParse(r.query);
+    if (!input.success || input.data.from > input.data.to)
+      throw new BadRequestException("Período inválido.");
+    return db.$transaction(
+      async (tx) => {
+        await scope(tx, session.shop);
+        if ((await member(tx, session)).posOnly)
+          throw new UnauthorizedException();
+        return report(tx, session.shop, input.data.from, input.data.to);
+      },
+      { isolationLevel: "RepeatableRead", timeout: 30000 },
+    );
+  }
   @Get("health") async health() {
     await db.$queryRaw`SELECT 1`;
     return { database: true, licenses: syncHealthy() };
