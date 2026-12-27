@@ -23,9 +23,13 @@ Abra http://localhost:3000. O teste usa um schema temporário e requer permissã
 
 ## Operação
 
-Cadastre o produto, inclusive custo unitário e saldo inicial. Em Estoque, Entrada registra compra paga pelo custo cadastrado. Atualize o custo antes da entrada, se necessário. Perda registra a baixa com motivo. No balcão, digite o código e pressione Enter. Confirme a venda apenas após receber. O sistema não processa pagamentos nem emite documento fiscal.
+Cadastre fornecedores e produtos com saldo e custo iniciais. Em Estoque, Entrada calcula o novo custo médio ponderado. Perda registra a baixa com motivo e Inventário define o saldo físico contado. No PDV, digite o código e pressione Enter. F2 abre o PDV e F4 abre a confirmação. O sistema registra a forma de pagamento, sem processar transferências nem emitir documento fiscal.
 
-O período do resumo usa o horário de São Paulo. Lucro bruto desconta o custo dos itens vendidos. O fechamento compara o dinheiro contado com vendas em espécie menos despesas e compras em dinheiro desde o fechamento anterior. Retire o saldo após a conferência. Não há fundo de troco inicial.
+Em Clientes, informe o limite para venda fiado. O PDV permite combinar fiado com pagamento imediato. Registre as baixas parciais na caderneta ou no financeiro. O comprovante de uma venda permite estorno integral enquanto ela não tiver baixas. O estorno devolve o estoque e lança valores negativos. Faça o reembolso pelo meio de pagamento original.
+
+O período do resumo usa o horário de São Paulo. Lucro bruto desconta o custo dos itens vendidos. O resultado estimado também desconta as despesas lançadas e baixas de contas a pagar. Evite registrar a mesma despesa duas vezes. Abertura registra o fundo inicial antes da primeira venda. O fechamento compara o dinheiro contado com os movimentos em espécie desde o fechamento anterior, incluindo sangrias e suprimentos. Retire o saldo após a conferência.
+
+Para verificar o login e as doze telas em duas larguras, execute `node --env-file=.env tests/screens.mjs` com Chrome instalado e o aplicativo em http://127.0.0.1:4311. Use STORE_URL para mudar o endereço. As capturas ficam em dist e podem conter dados reais.
 
 ## VPS sem Docker
 
@@ -42,4 +46,4 @@ pm2 save
 
 Configure Nginx para encaminhar o domínio a http://127.0.0.1:4311 e emita HTTPS via Certbot antes do acesso. O PM2 ativa cookies seguros. Use uma única instância da API. As sessões em memória expiram em 12 horas e reiniciar a API exige novo login.
 
-Antes de operar com dados reais, configure backups e teste restauração. O histórico completo é carregado a cada consulta. Esta versão exige conexão, usa senha compartilhada e não inclui estornos, contas a prazo nem sincronização offline.
+Antes de operar com dados reais, configure backups e teste restauração. O histórico completo é carregado a cada consulta. Esta versão exige conexão e usa senha compartilhada. Nome da loja e tema são preferências locais do navegador. O consultor usa regras simples. Ainda faltam permissões por usuário, isolamento por empresa, sincronização offline, devolução parcial, conciliação bancária, emissão fiscal, integração com WhatsApp e importação de XML.

@@ -11,11 +11,12 @@ test("Venda, estoque, concorrência e caixa", async () => {
   const db = new PrismaClient({ datasourceUrl: url.href });
   await db.$executeRawUnsafe("CREATE SCHEMA " + schema);
   try {
-    for (const sql of readFileSync(
-      "prisma/migrations/001_init/migration.sql",
-      "utf8",
-    ).split(";"))
-      if (sql.trim()) await db.$executeRawUnsafe(sql);
+    for (const migration of ["001_init", "002_management"])
+      for (const sql of readFileSync(
+        `prisma/migrations/${migration}/migration.sql`,
+        "utf8",
+      ).split(";"))
+        if (sql.trim()) await db.$executeRawUnsafe(sql);
     for (const sku of ["A", "B"])
       await save(db, {
         kind: "Cadastro",
@@ -61,6 +62,56 @@ test("Venda, estoque, concorrência e caixa", async () => {
       (await db.product.findUniqueOrThrow({ where: { id: 1 } })).stock,
       1,
     );
+    const customer = await save(db, {
+      kind: "Cliente",
+      name: "Teste",
+      phone: "",
+      credit: 250,
+    });
+    const credit = {
+      ...sale,
+      method: "Fiado",
+      contact: customer.contact,
+      due: "2027-01-01",
+      items: [{ id: 1, q: 1, price: 350 }],
+    };
+    await assert.rejects(save(db, credit), Invalid);
+    const receipt = await save(db, {
+      ...credit,
+      second: "Pix",
+      partial: 100,
+      discount: 50,
+    });
+    assert.equal(receipt.amount, 300);
+    assert.equal(receipt.margin, 100);
+    assert.deepEqual(receipt.payments, { Pix: 100, Fiado: 200 });
+    const collect = {
+      kind: "Baixa",
+      reference: receipt.id,
+      method: "Dinheiro",
+      amount: 110,
+    };
+    await save(db, collect);
+    await assert.rejects(save(db, collect), Invalid);
+    await assert.rejects(
+      save(db, { kind: "Estorno", reference: receipt.id }),
+      Invalid,
+    );
+    await save(db, { ...collect, amount: 90 });
+    const cancel = { kind: "Estorno", reference: entry.id };
+    await save(db, cancel);
+    await assert.rejects(save(db, cancel), Invalid);
+    await save(db, {
+      kind: "Compra",
+      id: 1,
+      cost: 300,
+      q: 2,
+      label: "Teste",
+      method: "Pix",
+    });
+    const product = await db.product.findUniqueOrThrow({ where: { id: 1 } });
+    assert.equal(product.stock, 4);
+    assert.equal(product.cost, 250);
   } finally {
     await db.$executeRawUnsafe("DROP SCHEMA " + schema + " CASCADE");
     await db.$disconnect();

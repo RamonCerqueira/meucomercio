@@ -1,3 +1,12 @@
+
+model Contact {
+ id Int @id @default(autoincrement())
+ name String
+ phone String
+ kind String
+ credit Int
+ @@map("contacts")
+}
 generator client {
  provider = "prisma-client-js"
 }
@@ -13,6 +22,13 @@ model Product {
  price Int
  stock Int
  minimum Int
+ category String @default("")
+ barcode String @default("")
+ location String @default("")
+ unit String @default("UN")
+ expiry String @default("")
+ supplier String @default("")
+ favorite Boolean @default(false)
  @@map("products")
 }
 model Entry {
@@ -23,6 +39,11 @@ model Entry {
  method String
  margin Int
  items Json
+ contact Int?
+ due String @default("")
+ reference Int?
+ discount Int @default(0)
+ payments Json @default("{}")
  created DateTime @default(now()) @db.Timestamptz
  @@map("entries")
 }

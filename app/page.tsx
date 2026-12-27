@@ -1,10 +1,18 @@
 "use client";
-import { useEffect, useState, FormEvent } from "react";
+import { useState, useEffect, useRef, FormEvent } from "react";
 import {
-  Store,
+  LayoutDashboard,
   ScanBarcode,
+  Package,
   Boxes,
+  ShoppingCart,
+  Wallet,
   BookOpen,
+  Users,
+  Truck,
+  ChartColumn,
+  Lightbulb,
+  Settings,
   LogOut,
   Search,
   Plus,
@@ -12,564 +20,1556 @@ import {
   ArrowRight,
   PenLine,
   Printer,
-  ChartNoAxesColumn,
+  Menu,
+  X,
+  Sun,
+  Moon,
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  ArrowUpRight,
+  Star,
+  ChevronRight,
+  Bell,
+  CalendarDays,
+  Check,
+  RotateCcw,
+  Box,
+  ShoppingBag,
+  Calculator,
+  ReceiptText,
 } from "lucide-react";
-type Product = {
-  id: number;
-  name: string;
-  sku: string;
-  stock: number;
-  minimum: number;
-  price: number;
-  cost: number;
-};
-type Entry = {
-  id: number;
-  label: string;
-  kind: string;
-  amount: number;
-  margin: number;
-  method: string;
+import { brand, Shop, Chart, Stats, money } from "./visual";
+import type { Product, Contact, Entry as DbEntry } from "@prisma/client";
+type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
   created: string;
+  items: { id: number; q: number; cost: number; price: number; name: string }[];
+  payments: Record<string, number>;
 };
-const money = (n: number) =>
-  (n / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+type Data = { products: Product[]; entries: Entry[]; contacts: Contact[] };
+const tabs = [
+  "Visão geral",
+  "Frente de caixa",
+  "Produtos",
+  "Estoque",
+  "Compras",
+  "Caixa",
+  "Financeiro",
+  "Clientes",
+  "Fornecedores",
+  "Relatórios",
+  "Meu Consultor",
+  "Configurações",
+];
+const icons = [
+  LayoutDashboard,
+  ScanBarcode,
+  Package,
+  Boxes,
+  ShoppingCart,
+  Wallet,
+  BookOpen,
+  Users,
+  Truck,
+  ChartColumn,
+  Lightbulb,
+  Settings,
+];
 const day = (d = new Date()) =>
   d.toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
-const tabs = ["Balcão", "Estoque", "Caixa", "Resumo"];
-const icons = [ScanBarcode, Boxes, BookOpen, ChartNoAxesColumn];
+const ago = (n: number) => day(new Date(Date.now() - n * 86400000));
+const date = (d: string) => d.split("-").reverse().join("/");
 const methods = ["Pix", "Dinheiro", "Débito", "Crédito"];
-const total = (rows: Entry[]) => rows.reduce((n, r) => n + r.amount, 0);
-const brand = (
-  <strong className="brand">
-    <Store />
-    Meu Comércio
-  </strong>
-);
+const sum = (a: Entry[], key: "amount" | "margin" = "amount") =>
+  a.reduce((n, e) => n + e[key], 0);
+const cents = (v: unknown) => Math.round(Number(v || 0) * 100);
+const paid = (a: Entry[], m: string) =>
+  a.reduce((n, e) => n + (e.payments[m] || 0), 0);
+const colors = ["#0aad79", "#4d83d1", "#e8a341", "#8d77d6", "#91a4bd"];
+const days = () => Array.from({ length: 7 }, (_, i) => ago(6 - i));
 export default function Home() {
-  const [data, set] = useState<{ products: Product[]; entries: Entry[] }>(),
-    [loading, load] = useState(true),
+  const writing = useRef(false);
+  const [data, set] = useState<Data>(),
     [busy, lock] = useState(false),
+    [loading, load] = useState(true),
     [error, err] = useState(""),
+    [notice, tell] = useState(""),
     [tab, go] = useState(0),
-    [query, search] = useState(""),
-    [cart, change] = useState<Record<number, number>>({}),
-    [method, pay] = useState("Pix"),
     [modal, open] = useState(""),
     [item, pick] = useState<Product>(),
-    [from, start] = useState(day),
+    [ref, select] = useState<Entry>(),
+    [query, search] = useState(""),
+    [filter, choose] = useState("Todos"),
+    [cart, change] = useState<Record<number, number>>({}),
+    [method, pay] = useState("Pix"),
+    [from, start] = useState(ago(29)),
     [to, end] = useState(day),
-    [notice, tell] = useState("");
-  async function request(path: string, body?: unknown) {
-    const r = await fetch(
-      "/api/" + path,
-      body
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }
-        : { cache: "no-store" },
-    );
-    if (r.status === 401) {
-      set(undefined);
-      change({});
-      open("");
-      if (path === "login")
-        throw Error("Senha inválida ou limite de tentativas.");
-      return;
-    }
-    if (!r.ok)
-      throw Error(
-        r.status === 400
-          ? (await r.json()).message
-          : "Falha no servidor. Confira o histórico antes de repetir.",
-      );
-    if (path === "store" && !body) set(await r.json());
-    return true;
-  }
+    [dark, theme] = useState(false),
+    [menu, toggle] = useState(false),
+    [reveal, see] = useState(false),
+    [discount, cut] = useState(0),
+    [second, split] = useState(""),
+    [partial, divide] = useState(0),
+    [received, give] = useState(0),
+    [cost, setCost] = useState(0),
+    [margin, rate] = useState(35),
+    [fee, tax] = useState(0),
+    [shop, name] = useState("Minha loja"),
+    [person, view] = useState<Contact>(),
+    [period, range] = useState(1);
   async function run(body?: unknown, path = "store") {
     if (busy) return;
+    writing.current = !!body;
     lock(true);
     err("");
     tell("");
     try {
-      if ((await request(path, body)) && body) {
-        if (path === "logout") {
+      if (body) {
+        const r = await fetch("/api/" + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (r.status === 401 || path === "logout") {
           set(undefined);
           change({});
+          open("");
+          go(0);
+          if (path !== "logout")
+            err(
+              path === "login"
+                ? "Confira a senha ou aguarde um minuto."
+                : "Sessão expirada. Entre novamente.",
+            );
           return;
         }
+        if (!r.ok)
+          throw Error(
+            r.status === 400
+              ? (await r.json()).message
+              : "Falha ao salvar. Confira o histórico.",
+          );
         if (path === "store") {
+          const saved = await r.json();
           open("");
-          if (modal === "Venda") change({});
-          tell(modal + " registrada com sucesso.");
+          tell("Registro salvo.");
+          if (modal === "Venda") {
+            change({});
+            select(saved);
+            open("Comprovante");
+          }
         }
-        await request("store");
       }
+      const r = await fetch("/api/store", { cache: "no-store" });
+      if (r.status === 401) {
+        set(undefined);
+        change({});
+        open("");
+        return;
+      }
+      if (!r.ok)
+        throw Error("Não foi possível atualizar. Recarregue a página.");
+      set(await r.json());
     } catch (e) {
       err(
         e instanceof TypeError
-          ? "Sem conexão. Confira o histórico antes de repetir."
+          ? "Sem conexão. Verifique o histórico antes de repetir."
           : (e as Error).message,
       );
     } finally {
-      lock(false);
       load(false);
+      writing.current = false;
+      lock(false);
     }
   }
+  function nav(i: number) {
+    go(i);
+    toggle(false);
+    choose("Todos");
+    search("");
+    view(undefined);
+    tell("");
+    err("");
+    if (!busy) void run();
+  }
+  function show(m: string, p?: Product, r?: Entry) {
+    open(m);
+    pick(p);
+    select(r);
+    err("");
+    tell("");
+    cut(0);
+    split("");
+    divide(0);
+    give(0);
+    setCost(p?.cost || 0);
+  }
   useEffect(() => {
+    theme(localStorage.theme === "dark");
+    name(localStorage.shop || "Minha loja");
     void run();
   }, []);
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (!data || writing.current) return;
+      if (e.key === "Escape") {
+        open("");
+        toggle(false);
+      }
+      if (modal) return;
+      if (e.key === "F2") {
+        e.preventDefault();
+        nav(1);
+      }
+      if (e.key === "F4" && tab === 1 && lines.length) {
+        e.preventDefault();
+        show("Venda");
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  function mode() {
+    localStorage.theme = dark ? "light" : "dark";
+    theme(!dark);
+  }
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const fields = Object.fromEntries(new FormData(e.currentTarget));
-    if (!data) return void run(fields, "login");
-    const body: Record<string, unknown> = {
-      kind: modal,
-      id: item?.id,
-      ...fields,
-    };
-    for (const k of ["price", "cost", "amount", "stock", "minimum", "q"])
-      if (k in fields)
-        body[k] = Math.round(
-          Number(fields[k]) *
-            (k === "q" || k === "stock" || k === "minimum" ? 1 : 100),
-        );
+    const f: Record<string, unknown> = Object.fromEntries(
+      new FormData(e.currentTarget),
+    );
+    if (!data) return void run(f, "login");
+    if (modal === "Cadastro" || modal === "Edição") f.favorite = !!f.favorite;
+    for (const k of ["cost", "amount", "credit", "price"])
+      if (k in f) f[k] = cents(f[k]);
+    for (const k of ["stock", "minimum", "q", "contact", "id"])
+      if (k in f) {
+        if (f[k] === "") delete f[k];
+        else f[k] = Number(f[k]);
+      }
     if (modal === "Venda")
-      Object.assign(body, {
+      Object.assign(f, {
         method,
+        discount,
+        second: second || undefined,
+        partial: second ? partial : 0,
         items: lines.map((p) => ({ id: p.id, q: cart[p.id], price: p.price })),
       });
-    void run(body);
+    if (modal === "Compra")
+      f.label =
+        contacts.find((c) => c.id === f.contact)?.name ||
+        f.label ||
+        "Compra avulsa";
+    void run({ kind: modal, id: item?.id, reference: ref?.id, ...f });
   }
-  if (loading) return <main>{brand}</main>;
   if (!data)
     return (
       <main className="login">
-        <form onSubmit={submit}>
+        <div className="hero">
           {brand}
-          <div className="awning" />
-          <h1>Abrir o balcão</h1>
-          <label>
-            Senha da loja
-            <input
-              required
-              name="password"
-              type="password"
-              autoComplete="current-password"
-            />
-          </label>
-          {error && <p role="alert">{error}</p>}
-          <button disabled={busy}>
-            Entrar <ArrowRight />
-          </button>
-        </form>
+          <div>
+            <h1>
+              Sua loja,
+              <br />
+              suas conquistas.
+            </h1>
+            <p>Tudo o que você precisa para vender, organizar e crescer.</p>
+          </div>
+          <Shop />
+        </div>
+        <div className="access">
+          <form onSubmit={submit}>
+            {brand}
+            <h2>Boas-vindas!</h2>
+            <p>Entre para acompanhar sua loja.</p>
+            <label>
+              Senha da loja
+              <div className="search">
+                <LockKeyhole />
+                <input
+                  name="password"
+                  type={reveal ? "text" : "password"}
+                  placeholder="Digite sua senha"
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="plain"
+                  aria-label="Mostrar ou ocultar senha"
+                  onClick={() => see(!reveal)}
+                >
+                  {reveal ? <EyeOff /> : <Eye />}
+                </button>
+              </div>
+            </label>
+            {error && <p role="alert">{error}</p>}
+            <button className="wide" disabled={busy || loading}>
+              {loading ? "Conectando…" : "Entrar na loja"}
+              <ArrowRight />
+            </button>
+          </form>
+        </div>
       </main>
     );
-  const { products, entries } = data;
-  const visible = products.filter((p) =>
-    (p.name + " " + p.sku).toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const { products, entries, contacts } = data;
+  const clients = contacts.filter((c) => c.kind === "Cliente"),
+    suppliers = contacts.filter((c) => c.kind === "Fornecedor");
+  const low = products.filter((p) => p.stock <= p.minimum);
   const lines = products.filter((p) => cart[p.id]);
-  const sum = lines.reduce((n, p) => n + p.price * cart[p.id], 0);
-  const rows = entries.filter((r) => {
-    const date = day(new Date(r.created));
-    return date >= from && date <= to;
-  });
-  const sales = rows.filter((r) => r.kind === "Venda");
-  const shift = entries.slice(
-    0,
-    entries.findIndex((r) => r.kind === "Fechamento") < 0
-      ? entries.length
-      : entries.findIndex((r) => r.kind === "Fechamento"),
+  const subtotal = lines.reduce((n, p) => n + cart[p.id] * p.price, 0);
+  const total = subtotal - discount;
+  const visible = products.filter(
+    (p) =>
+      [p.name, p.sku, p.barcode, p.category]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()) &&
+      (filter === "Todos" ||
+        (filter === "Favoritos" && p.favorite) ||
+        (filter === "Reposição" && low.includes(p)) ||
+        filter === p.category),
   );
-  const cash = total(shift.filter((r) => r.method === "Dinheiro"));
+  const close = entries.find((e) => e.kind === "Fechamento");
+  const shift = entries.filter((e) => e.id > (close?.id || 0)),
+    cash = paid(shift, "Dinheiro");
+  const sales = entries.filter((e) => ["Venda", "Estorno"].includes(e.kind));
+  const between = (a: Entry[], l: string, r: string) =>
+    a.filter((e) => {
+      const d = day(new Date(e.created));
+      return d >= l && d <= r;
+    });
+  const rows = between(entries, from, to),
+    sold = between(sales, from, to),
+    recent = between(sales, ago(period - 1), day());
+  const count = (a: Entry[]) => a.filter((e) => e.kind === "Venda").length;
+  const expenses = -sum(
+    rows.filter(
+      (e) => e.kind === "Despesa" || (e.kind === "Baixa" && e.amount < 0),
+    ),
+  );
+  const balance = (e: Entry) =>
+    e.kind === "Venda" &&
+    entries.some((x) => x.reference === e.id && x.kind === "Estorno")
+      ? 0
+      : (e.kind === "Venda" ? e.payments.Fiado : e.amount) -
+        entries
+          .filter((x) => x.reference === e.id && x.kind === "Baixa")
+          .reduce((n, x) => n + Math.abs(x.amount), 0);
+  const bills = entries
+    .filter((e) => e.due && balance(e) > 0)
+    .sort((a, b) => a.due.localeCompare(b.due));
+  const debt = (id?: number) =>
+    bills
+      .filter((e) => e.kind === "Venda" && (!id || e.contact === id))
+      .reduce((n, e) => n + balance(e), 0);
+  const soon = bills.filter((e) => e.due <= ago(-7));
+  const costStock = products.reduce((n, p) => n + p.cost * p.stock, 0);
+  const rank = products
+    .map((p) => ({
+      ...p,
+      sold: sold.reduce(
+        (n, e) =>
+          n +
+          (e.kind === "Venda" ? 1 : -1) *
+            (e.items.find((x) => x.id === p.id)?.q || 0),
+        0,
+      ),
+    }))
+    .sort((a, b) => b.sold - a.sold);
   function qty(p: Product, d: number) {
     change({
       ...cart,
       [p.id]: Math.max(0, Math.min(p.stock, (cart[p.id] || 0) + d)),
     });
-    tell("");
-  }
-  function show(name: string, p?: Product) {
-    err("");
-    tell("");
-    pick(p);
-    open(name);
   }
   function field(
-    name: string,
-    label: string,
-    value?: number | string,
+    k: string,
+    title: string,
+    v?: string | number,
     type = "text",
+    required = true,
   ) {
     return (
       <label>
-        {label}
+        {title}
         <input
-          name={name}
-          required
-          defaultValue={value}
+          name={k}
+          defaultValue={v}
           type={type}
+          required={required}
           min={
-            name === "q"
-              ? 1
-              : name === "price" || (name === "amount" && modal === "Despesa")
+            type === "number"
+              ? k === "price"
                 ? 0.01
-                : 0
+                : k === "q" && modal !== "Inventário"
+                  ? 1
+                  : 0
+              : undefined
           }
-          step={["cost", "price", "amount"].includes(name) ? "0.01" : "1"}
+          step={["credit", "price", "cost", "amount"].includes(k) ? ".01" : "1"}
         />
       </label>
     );
   }
-  return (
-    <>
-      <header>
-        {brand}
-        <nav>
-          {tabs.map((t, i) => {
-            const Icon = icons[i];
-            return (
+  const payment = (
+    <label>
+      Forma de pagamento
+      <select name="method">
+        {methods.map((m) => (
+          <option key={m}>{m}</option>
+        ))}
+      </select>
+    </label>
+  );
+  const searchBox = (
+    <div className="search">
+      <Search />
+      <input
+        placeholder="Buscar produto ou código de barras"
+        aria-label="Buscar produto"
+        value={query}
+        onChange={(e) => search(e.target.value)}
+        onKeyDown={(e) => {
+          if (tab === 1 && e.key === "Enter" && query) {
+            const p =
+              products.find((p) => p.sku === query || p.barcode === query) ||
+              (visible.length === 1 ? visible[0] : null);
+            if (p) {
+              qty(p, 1);
+              search("");
+            }
+          }
+        }}
+      />
+    </div>
+  );
+  const newProduct = (
+    <button onClick={() => show("Cadastro")}>
+      <Plus />
+      Novo produto
+    </button>
+  );
+  const dateRange = (
+    <div className="actions">
+      <label>
+        De
+        <input
+          type="date"
+          value={from}
+          onChange={(e) => start(e.target.value)}
+        />
+      </label>
+      <label>
+        Até
+        <input type="date" value={to} onChange={(e) => end(e.target.value)} />
+      </label>
+      <button className="ghost" onClick={() => window.print()}>
+        <Printer />
+        Imprimir
+      </button>
+    </div>
+  );
+  function history(list: Entry[], title = "Últimas movimentações") {
+    return (
+      <section>
+        <h3>{title}</h3>
+        {!list.length && <p>Nenhum registro neste período.</p>}
+        {list.map((e) => (
+          <article key={e.id}>
+            <i>
+              <ReceiptText />
+            </i>
+            <div className="grow">
+              <b>
+                {e.kind} · #{e.id}
+              </b>
+              <small>
+                {e.label} {contacts.find((c) => c.id === e.contact)?.name}
+              </small>
+              <small>
+                {new Date(e.created).toLocaleString("pt-BR")} {e.method}
+              </small>
+            </div>
+            <b>{money(e.amount)}</b>
+            {e.kind === "Venda" && (
               <button
-                key={t}
-                className={tab === i ? "active" : ""}
-                onClick={() => {
-                  go(i);
-                  search("");
-                  void run();
-                }}
+                className="plain"
+                title="Ver venda"
+                onClick={() => show("Comprovante", undefined, e)}
+              >
+                <ChevronRight />
+              </button>
+            )}
+          </article>
+        ))}
+      </section>
+    );
+  }
+  function pending(list: Entry[]) {
+    return (
+      <section>
+        <h3>Contas em aberto</h3>
+        {!list.length && <p>Nenhum vencimento pendente.</p>}
+        {list.map((e) => (
+          <article key={e.id}>
+            <div className="grow">
+              <b>
+                {e.kind === "Venda"
+                  ? contacts.find((c) => c.id === e.contact)?.name
+                  : e.label}
+              </b>
+              <small className={e.due < day() ? "danger" : ""}>
+                {e.kind === "A pagar" ? "Pagar" : "Receber"} até {date(e.due)}
+              </small>
+            </div>
+            <b>{money(balance(e))}</b>
+            <button onClick={() => show("Baixa", undefined, e)}>
+              {e.kind === "A pagar" ? "Pagar" : "Receber"}
+            </button>
+          </article>
+        ))}
+      </section>
+    );
+  }
+  function ring(list: Entry[]) {
+    const amounts = [...methods, "Fiado"].map((m) =>
+        Math.max(0, paid(list, m)),
+      ),
+      n = amounts.reduce((a, b) => a + b, 0);
+    let angle = 0;
+    const stops = amounts.map(
+      (v, i) =>
+        colors[i] +
+        " " +
+        angle +
+        "deg " +
+        (angle += (360 * v) / (n || 1)) +
+        "deg",
+    );
+    return (
+      <section>
+        <h3>Formas de pagamento</h3>
+        <div className="ringwrap">
+          <div
+            className="ring"
+            style={{
+              background: n
+                ? "conic-gradient(" + stops.join(",") + ")"
+                : "var(--line)",
+            }}
+          >
+            <div>
+              <small>Vendas</small>
+              <b>{count(list)}</b>
+            </div>
+          </div>
+          <div className="grow">
+            {[...methods, "Fiado"].map((m, i) => (
+              <div key={m} className="row legend">
+                <span>
+                  <em style={{ background: colors[i] }} />
+                  {m}
+                </span>
+                <b>{money(paid(list, m))}</b>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    );
+  }
+  const alerts = (
+    <section>
+      <h3>Sua loja precisa de atenção</h3>
+      {[
+        [3, "Produtos para repor", low.length, Boxes],
+        [6, "Contas vencidas ou próximas", soon.length, CalendarDays],
+        [7, "Fiado a receber", money(debt()), BookOpen],
+      ].map(([i, l, n, Icon]: any) => (
+        <button
+          className="plain alert"
+          key={i}
+          onClick={() => {
+            nav(i);
+            if (i === 3) choose("Reposição");
+          }}
+        >
+          <Icon />
+          {l}
+          <b>{n}</b>
+          <ChevronRight />
+        </button>
+      ))}
+    </section>
+  );
+  const suggested = Math.ceil(cost / (1 - (margin + fee) / 100));
+  const calc = (
+    <div className="calc">
+      <h3>Simulador de preço</h3>
+      <label>
+        Margem desejada · {margin}%
+        <input
+          type="range"
+          min="5"
+          max="75"
+          value={margin}
+          onChange={(e) => rate(+e.target.value)}
+        />
+      </label>
+      <label>
+        Taxas · {fee}%
+        <input
+          type="range"
+          min="0"
+          max="15"
+          step=".5"
+          value={fee}
+          onChange={(e) => tax(+e.target.value)}
+        />
+      </label>
+      <b>Preço sugerido {money(suggested)}</b>
+      <small>
+        Resultado unitário {money(suggested * (1 - fee / 100) - cost)} · Taxas{" "}
+        {money((suggested * fee) / 100)}
+      </small>
+      <button
+        className="ghost"
+        type="button"
+        onClick={(e) => {
+          (
+            e.currentTarget.form!.elements.namedItem(
+              "price",
+            ) as HTMLInputElement
+          ).value = (suggested / 100).toFixed(2);
+        }}
+      >
+        Aplicar preço
+      </button>
+    </div>
+  );
+  return (
+    <div className={dark ? "shell dark" : "shell"}>
+      {menu && (
+        <button
+          className="shade"
+          aria-label="Fechar menu"
+          onClick={() => toggle(false)}
+        />
+      )}
+      <nav className={menu ? "shown" : ""}>
+        {brand}
+        {tabs.map((t, i) => {
+          const Icon = icons[i];
+          return (
+            <div key={t}>
+              {[0, 5, 9].includes(i) && (
+                <small>
+                  {i === 0
+                    ? "Operação"
+                    : i === 5
+                      ? "Gestão"
+                      : "Análise e ajustes"}
+                </small>
+              )}
+              <button
+                className={tab === i ? "current" : ""}
+                onClick={() => nav(i)}
               >
                 <Icon />
                 {t}
+                {i === 1 && <kbd>F2</kbd>}
               </button>
-            );
-          })}
-        </nav>
-        <button title="Sair" onClick={() => run({}, "logout")}>
-          <LogOut />
-        </button>
-      </header>
-      <main>
-        <div className="row">
-          <div>
-            <small>
-              {new Date().toLocaleDateString("pt-BR", {
-                weekday: "long",
-                day: "numeric",
-                month: "long",
-              })}
-            </small>
-            <h1>
-              {
-                ["Nova venda", "Produtos", "Livro de caixa", "Resumo da loja"][
-                  tab
-                ]
-              }
-            </h1>
-          </div>
-          {tab < 2 ? (
-            <button onClick={() => show("Cadastro")}>
-              <Plus /> Novo produto
-            </button>
-          ) : tab === 2 ? (
-            <div className="actions">
-              <button onClick={() => show("Despesa")}>Despesa</button>
-              <button onClick={() => show("Fechamento")}>Fechar caixa</button>
             </div>
-          ) : (
-            <button onClick={() => window.print()}>
-              <Printer /> Imprimir
-            </button>
-          )}
-        </div>
-        {notice && <p role="status">{notice}</p>}
-        {error && !modal && <p role="alert">{error}</p>}
-        {tab < 2 ? (
-          <div className={tab === 0 ? "split" : ""}>
-            <section>
-              <div className="search">
-                <Search />
-                <input
-                  aria-label="Buscar produto"
-                  placeholder="Nome ou código de barras"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (!tab && e.key === "Enter") {
-                      const p =
-                        products.find((p) => p.sku === query) ||
-                        (visible.length === 1 && visible[0]);
-                      if (p) {
-                        qty(p, 1);
-                        search("");
-                      }
-                    }
-                  }}
-                />
-              </div>
-              {!visible.length && (
-                <div className="empty">
-                  <Boxes />
-                  <h2>
-                    {products.length ? "Nenhum resultado" : "Estoque vazio"}
-                  </h2>
-                  {products.length
-                    ? "Tente outro nome ou código."
-                    : "Cadastre o primeiro produto para começar a vender."}
-                </div>
+          );
+        })}
+        <button className="exit" onClick={() => run({}, "logout")}>
+          <LogOut />
+          Sair da loja
+        </button>
+      </nav>
+      <div className="workspace">
+        <header>
+          <button
+            className="plain mobile"
+            aria-label="Menu"
+            onClick={() => toggle(true)}
+          >
+            <Menu />
+          </button>
+          <b>{tabs[tab]}</b>
+          <div className="spacer" />
+          <button className="plain" title="Alternar tema" onClick={mode}>
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <button className="plain" title="Alertas" onClick={() => nav(10)}>
+            <Bell />
+            {low.length + soon.length || ""}
+          </button>
+          <button className="plain profile" onClick={() => nav(11)}>
+            <i>{shop.slice(0, 1)}</i>
+            <span>
+              {shop}
+              <small>Administrador</small>
+            </span>
+          </button>
+        </header>
+        <main>
+          <div className="row heading">
+            <div>
+              <h1>
+                {tab === 0
+                  ? new Date().getHours() < 12
+                    ? "Bom dia!"
+                    : new Date().getHours() < 18
+                      ? "Boa tarde!"
+                      : "Boa noite!"
+                  : tabs[tab]}
+              </h1>
+              <p>
+                {
+                  [
+                    "Veja como está seu comércio.",
+                    "Busque um produto ou use o leitor de código de barras.",
+                    products.length + " produtos cadastrados",
+                    low.length + " produtos no mínimo ou abaixo",
+                    "Entradas de mercadorias e custos",
+                    "Movimentos desde o último fechamento",
+                    "Receitas, despesas e vencimentos",
+                    "Caderneta digital e histórico de compras",
+                    "Contatos e histórico de compras",
+                    "Desempenho por período",
+                    "Veja o que os números da loja mostram.",
+                    "Personalize este dispositivo.",
+                  ][tab]
+                }
+              </p>
+            </div>
+            <div className="actions">
+              {tab === 0 && (
+                <>
+                  <select
+                    aria-label="Período"
+                    value={period}
+                    onChange={(e) => range(+e.target.value)}
+                  >
+                    <option value={1}>Hoje</option>
+                    <option value={7}>Últimos 7 dias</option>
+                    <option value={30}>Últimos 30 dias</option>
+                  </select>
+                  <button onClick={() => nav(1)}>
+                    <Plus />
+                    Nova venda
+                  </button>
+                </>
               )}
-              {visible.map((p) => (
-                <article key={p.id}>
-                  <div>
-                    <b>{p.name}</b>
-                    <small>
-                      {p.sku} ·{" "}
-                      <span className={p.stock <= p.minimum ? "low" : ""}>
-                        {p.stock} un.
-                      </span>
-                    </small>
+              {[1, 2, 3].includes(tab) && newProduct}
+              {tab === 4 && (
+                <button onClick={() => nav(3)}>
+                  <Plus />
+                  Registrar entrada
+                </button>
+              )}
+              {[7, 8].includes(tab) && (
+                <button
+                  onClick={() => show(tab === 7 ? "Cliente" : "Fornecedor")}
+                >
+                  <Plus />
+                  {tab === 7 ? "Novo cliente" : "Novo fornecedor"}
+                </button>
+              )}
+              {[9, 6].includes(tab) && dateRange}
+            </div>
+          </div>
+          {notice && <p role="status">{notice}</p>}
+          {error && !modal && <p role="alert">{error}</p>}
+          {tab === 0 && (
+            <>
+              <Stats
+                values={[
+                  [
+                    period === 1 ? "Vendas de hoje" : "Vendas",
+                    sum(recent),
+                    count(recent) === 1
+                      ? "1 venda realizada"
+                      : count(recent) + " vendas realizadas",
+                  ],
+                  [
+                    "Lucro bruto",
+                    sum(recent, "margin"),
+                    "Margem de " +
+                      (sum(recent)
+                        ? (
+                            (100 * sum(recent, "margin")) /
+                            sum(recent)
+                          ).toLocaleString("pt-BR", {
+                            maximumFractionDigits: 1,
+                          })
+                        : 0) +
+                      "%",
+                  ],
+                  ["Caixa físico", cash, "Dinheiro disponível"],
+                  [
+                    "Estoque a custo",
+                    costStock,
+                    products.reduce((n, p) => n + p.stock, 0) + " unidades",
+                  ],
+                ]}
+              />
+              <div className="duo">
+                <section>
+                  <div className="row">
+                    <h3>Desempenho de vendas</h3>
+                    <small>Últimos 7 dias</small>
                   </div>
-                  <b>{money(p.price)}</b>
-                  {tab ? (
-                    <div className="actions">
-                      <button onClick={() => show("Compra", p)}>Entrada</button>
-                      <button onClick={() => show("Perda", p)}>Perda</button>
-                      <button title="Editar" onClick={() => show("Edição", p)}>
-                        <PenLine />
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      aria-label={"Adicionar " + p.name}
-                      disabled={!p.stock || cart[p.id] >= p.stock}
-                      onClick={() => qty(p, 1)}
-                    >
-                      <Plus />
+                  <strong>{money(sum(between(sales, ago(6), day())))}</strong>
+                  <Chart
+                    days={days()}
+                    values={days().map((d) => sum(between(sales, d, d)))}
+                  />
+                </section>
+                <div className="stack">
+                  <section className="quick">
+                    <h3>Ações rápidas</h3>
+                    <button onClick={() => nav(1)}>
+                      <ScanBarcode />
+                      Nova venda
+                      <ArrowUpRight />
                     </button>
-                  )}
-                </article>
-              ))}
-            </section>
-            {!tab && (
-              <aside>
-                <small>Meu Comércio / PDV</small>
-                <h2>Venda em curso</h2>
-                {!lines.length && <p>Adicione um produto para iniciar.</p>}
-                {lines.map((p) => (
-                  <div key={p.id}>
-                    <b>{p.name}</b>
-                    <div className="row">
-                      <div className="actions">
-                        <button onClick={() => qty(p, -1)}>
-                          <Minus />
-                        </button>
-                        {cart[p.id]}
-                        <button
-                          disabled={cart[p.id] >= p.stock}
-                          onClick={() => qty(p, 1)}
-                        >
-                          <Plus />
-                        </button>
-                      </div>
-                      {money(cart[p.id] * p.price)}
-                    </div>
-                  </div>
-                ))}
-                <hr />
-                <div className="row">
-                  Total<h2>{money(sum)}</h2>
+                    <button onClick={() => nav(3)}>
+                      <Package />
+                      Entrada de produtos
+                      <ArrowUpRight />
+                    </button>
+                    <button onClick={() => show("Despesa")}>
+                      <Wallet />
+                      Lançar despesa
+                      <ArrowUpRight />
+                    </button>
+                  </section>
                 </div>
-                <div className="methods">
-                  {methods.map((m) => (
+              </div>
+              <div className="duo">
+                {ring(recent)}
+                {alerts}
+              </div>
+              {history(sales.slice(0, 5), "Vendas recentes")}
+            </>
+          )}
+          {[1, 2, 3].includes(tab) && (
+            <div className={tab === 1 ? "pos" : ""}>
+              <div>
+                {searchBox}
+                <div className="chips">
+                  {[
+                    "Todos",
+                    tab === 3 ? "Reposição" : "Favoritos",
+                    ...new Set(products.map((p) => p.category).filter(Boolean)),
+                  ].map((c) => (
                     <button
-                      className={method === m ? "selected" : ""}
-                      key={m}
-                      onClick={() => pay(m)}
+                      className={filter === c ? "picked" : "ghost"}
+                      key={c}
+                      onClick={() => choose(c)}
                     >
-                      {m}
+                      {c}
                     </button>
                   ))}
                 </div>
-                <button
-                  className="wide"
-                  disabled={!sum}
-                  onClick={() => show("Venda")}
-                >
-                  Finalizar venda <ArrowRight />
-                </button>
-              </aside>
-            )}
-          </div>
-        ) : (
-          <section>
-            <div className="actions">
-              <label>
-                De
-                <input
-                  type="date"
-                  value={from}
-                  onChange={(e) => start(e.target.value)}
-                />
-              </label>
-              <label>
-                Até
-                <input
-                  type="date"
-                  value={to}
-                  onChange={(e) => end(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="stats">
-              {(tab === 2
-                ? [
-                    ["Dinheiro desde o fechamento", cash],
-                    ["Movimento no período", total(rows)],
-                  ]
-                : [
-                    ["Vendas (" + sales.length + ")", total(sales)],
-                    ["Lucro bruto", sales.reduce((n, r) => n + r.margin, 0)],
-                    [
-                      "Despesas",
-                      -total(rows.filter((r) => r.kind === "Despesa")),
-                    ],
-                    [
-                      "Compras",
-                      -total(rows.filter((r) => r.kind === "Compra")),
-                    ],
-                  ]
-              ).map(([l, v]) => (
-                <div key={l}>
-                  <small>{l}</small>
-                  <h2>{money(Number(v))}</h2>
-                </div>
-              ))}
-            </div>
-            {tab === 3 && (
-              <>
-                <h2>Vendas por pagamento</h2>
-                {methods.map((m) => (
-                  <article key={m}>
-                    {m}
-                    <b>{money(total(sales.filter((r) => r.method === m)))}</b>
-                  </article>
-                ))}
-                <h2>Reposição necessária hoje</h2>
-                {products
-                  .filter((p) => p.stock <= p.minimum)
-                  .map((p) => (
+                {!visible.length ? (
+                  <section className="empty">
+                    <Box />
+                    <h3>
+                      {products.length
+                        ? "Nenhum produto neste filtro"
+                        : "Comece pelo primeiro produto"}
+                    </h3>
+                    <p>
+                      {products.length
+                        ? "Tente outro nome, código ou categoria."
+                        : "Informe o preço e a quantidade disponível para começar a vender."}
+                    </p>
+                    {products.length ? (
+                      <button
+                        onClick={() => {
+                          choose("Todos");
+                          search("");
+                        }}
+                      >
+                        Limpar filtros
+                      </button>
+                    ) : (
+                      newProduct
+                    )}
+                  </section>
+                ) : tab === 1 ? (
+                  <div className="tiles">
+                    {visible.map((p, i) => (
+                      <button
+                        key={p.id}
+                        disabled={p.stock <= (cart[p.id] || 0)}
+                        onClick={() => qty(p, 1)}
+                      >
+                        <i className={"tone" + (i % 4)}>
+                          {p.favorite ? <Star /> : <Package />}
+                        </i>
+                        <small>
+                          {p.sku} · {p.stock} {p.unit}
+                        </small>
+                        <b>{p.name}</b>
+                        <div className="row">
+                          {money(p.price)}
+                          <Plus />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <section>
+                    {visible.map((p) => (
+                      <article key={p.id}>
+                        <div className="grow">
+                          <b>{p.name}</b>
+                          <small>
+                            {p.sku} · {p.category} {p.location}
+                          </small>
+                          <small
+                            className={p.stock <= p.minimum ? "danger" : ""}
+                          >
+                            {p.stock} {p.unit} · Mín. {p.minimum}
+                            {p.expiry && " · Val. " + date(p.expiry)}
+                          </small>
+                        </div>
+                        <b>{money(p.price)}</b>
+                        <div className="actions">
+                          {tab === 3 ? (
+                            ["Compra", "Perda", "Inventário"].map((m) => (
+                              <button
+                                className={m === "Compra" ? "" : "ghost"}
+                                key={m}
+                                onClick={() => show(m, p)}
+                              >
+                                {m === "Compra" ? "Entrada" : m}
+                              </button>
+                            ))
+                          ) : (
+                            <button
+                              title="Editar"
+                              className="ghost"
+                              onClick={() => show("Edição", p)}
+                            >
+                              <PenLine />
+                              Editar
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </section>
+                )}
+                {tab === 3 &&
+                  history(
+                    entries.filter((e) => e.items.length > 0),
+                    "Movimentações de estoque",
+                  )}
+              </div>
+              {tab === 1 && (
+                <aside>
+                  <h3>Itens da venda</h3>
+                  {!lines.length && (
+                    <div className="empty">
+                      <ShoppingCart />
+                      <p>O carrinho está vazio.</p>
+                    </div>
+                  )}
+                  {lines.map((p) => (
                     <article key={p.id}>
-                      {p.name}
-                      <b>{p.stock} un.</b>
+                      <div className="grow">
+                        <b>{p.name}</b>
+                        <small>
+                          {money(p.price)} por {p.unit}
+                        </small>
+                        <div className="actions">
+                          <button className="ghost" onClick={() => qty(p, -1)}>
+                            <Minus />
+                          </button>
+                          {cart[p.id]}
+                          <button className="ghost" onClick={() => qty(p, 1)}>
+                            <Plus />
+                          </button>
+                        </div>
+                      </div>
+                      <b>{money(cart[p.id] * p.price)}</b>
                     </article>
                   ))}
-              </>
+                  <div className="row">
+                    Subtotal<strong>{money(subtotal)}</strong>
+                  </div>
+                  <div className="chips">
+                    {[...methods, "Fiado"].map((m) => (
+                      <button
+                        className={method === m ? "picked" : "ghost"}
+                        key={m}
+                        onClick={() => pay(m)}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    className="wide"
+                    disabled={!subtotal}
+                    onClick={() => show("Venda")}
+                  >
+                    Finalizar venda <kbd>F4</kbd>
+                  </button>
+                </aside>
+              )}
+            </div>
+          )}
+          {tab === 4 &&
+            history(
+              entries.filter((e) => e.kind === "Compra"),
+              "Compras registradas",
             )}
-            <h2>Histórico</h2>
-            {!rows.length && <p>Sem movimentos no período.</p>}
-            {rows.map((r) => (
-              <article key={r.id}>
-                <div>
-                  <small>
-                    #{r.id} · {new Date(r.created).toLocaleString("pt-BR")} ·{" "}
-                    {r.method}
-                  </small>
-                  <b>{r.kind}</b> — {r.label}
+          {tab === 5 && (
+            <>
+              <section>
+                <h3>Dinheiro esperado</h3>
+                <strong>{money(cash)}</strong>
+                <div className="actions">
+                  {["Abertura", "Suprimento", "Sangria", "Fechamento"].map(
+                    (m) => (
+                      <button key={m} onClick={() => show(m)}>
+                        {m}
+                      </button>
+                    ),
+                  )}
                 </div>
-                <b>{money(r.amount)}</b>
-              </article>
-            ))}
-          </section>
-        )}
-      </main>
+              </section>
+              {ring(shift.filter((e) => ["Venda", "Estorno"].includes(e.kind)))}
+              {history(shift, "Expediente atual")}
+              {history(
+                entries.filter((e) => e.kind === "Fechamento"),
+                "Fechamentos",
+              )}
+            </>
+          )}
+          {[6, 9].includes(tab) && (
+            <>
+              <Stats
+                values={[
+                  [
+                    "Faturamento",
+                    sum(sold),
+                    count(sold) === 1 ? "1 venda" : count(sold) + " vendas",
+                  ],
+                  [
+                    "Lucro bruto",
+                    sum(sold, "margin"),
+                    "Após custo dos produtos",
+                  ],
+                  ["Despesas", expenses, "Inclui contas pagas"],
+                  [
+                    "Resultado estimado",
+                    sum(sold, "margin") - expenses,
+                    "Lucro bruto − despesas",
+                  ],
+                ]}
+              />
+              {tab === 6 ? (
+                <>
+                  <section>
+                    <div className="actions">
+                      {["Despesa", "A pagar", "A receber"].map((m) => (
+                        <button key={m} onClick={() => show(m)}>
+                          <Plus />
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                  {pending(bills)}
+                  {history(
+                    rows.filter((e) => Object.keys(e.payments).length > 0),
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="duo">
+                    {ring(sold)}
+                    <section>
+                      <h3>Ticket médio</h3>
+                      <strong>{money(sum(sold) / (count(sold) || 1))}</strong>
+                      <h3>Produtos mais vendidos</h3>
+                      {rank
+                        .filter((p) => p.sold > 0)
+                        .slice(0, 10)
+                        .map((p) => (
+                          <article key={p.id}>
+                            {p.name}
+                            <b>
+                              {p.sold} {p.unit}
+                            </b>
+                          </article>
+                        ))}
+                    </section>
+                  </div>
+                  {history(sold, "Vendas no período")}
+                </>
+              )}
+            </>
+          )}
+          {[7, 8].includes(tab) && (
+            <>
+              <section>
+                <h3>
+                  {tab === 7
+                    ? "Fiado a receber · " + money(debt())
+                    : "Fornecedores cadastrados"}
+                </h3>
+                {!(tab === 7 ? clients : suppliers).length && (
+                  <p>Nenhum cadastro ainda.</p>
+                )}
+                {(tab === 7 ? clients : suppliers).map((c) => (
+                  <button
+                    className="plain alert"
+                    key={c.id}
+                    onClick={() => view(c)}
+                  >
+                    <span>
+                      {c.name}
+                      <small>{c.phone}</small>
+                    </span>
+                    <b>{tab === 7 ? money(debt(c.id)) : "Ver compras"}</b>
+                    <ChevronRight />
+                  </button>
+                ))}
+              </section>
+              {person && (
+                <section>
+                  <div className="row">
+                    <h3>{person.name}</h3>
+                    <button className="plain" onClick={() => view(undefined)}>
+                      <X />
+                    </button>
+                  </div>
+                  {tab === 7 && (
+                    <p>
+                      Limite {money(person.credit)} · Disponível{" "}
+                      {money(person.credit - debt(person.id))}
+                    </p>
+                  )}
+                  {history(
+                    entries.filter((e) => e.contact === person.id),
+                    "Histórico",
+                  )}
+                </section>
+              )}
+              {tab === 7 &&
+                pending(
+                  bills.filter(
+                    (e) =>
+                      e.kind === "Venda" &&
+                      (!person || e.contact === person.id),
+                  ),
+                )}
+            </>
+          )}
+          {tab === 10 && (
+            <>
+              {alerts}
+              <section>
+                <h3>Quanto lucrei este mês?</h3>
+                <p>
+                  Lucro bruto de{" "}
+                  {money(
+                    sum(
+                      between(sales, day().slice(0, 8) + "01", day()),
+                      "margin",
+                    ),
+                  )}{" "}
+                  antes das despesas.
+                </p>
+                <h3>Como estão as vendas?</h3>
+                <p>
+                  Últimos sete dias ·{" "}
+                  {money(sum(between(sales, ago(6), day())))}. Sete dias
+                  anteriores · {money(sum(between(sales, ago(13), ago(7))))}.
+                </p>
+                <h3>O que preciso comprar?</h3>
+                {!low.length && <p>Nenhum produto abaixo do mínimo.</p>}
+                {low.map((p) => (
+                  <article key={p.id}>
+                    {p.name}
+                    <b>
+                      {Math.max(1, p.minimum * 2 - p.stock)} {p.unit} para repor
+                    </b>
+                  </article>
+                ))}
+              </section>
+              {pending(soon)}
+            </>
+          )}
+          {tab === 11 && (
+            <section>
+              <label>
+                Nome da loja
+                <input
+                  value={shop}
+                  onChange={(e) => {
+                    name(e.target.value);
+                    localStorage.shop = e.target.value;
+                  }}
+                />
+              </label>
+              <button onClick={mode}>
+                Usar tema {dark ? "claro" : "escuro"}
+              </button>
+              <p>
+                F2 · Abrir frente de caixa
+                <br />
+                F4 · Finalizar venda
+                <br />
+                Esc · Fechar janela
+              </p>
+            </section>
+          )}
+        </main>
+      </div>
       {modal && (
         <div className="overlay">
-          <form onSubmit={submit}>
-            <h2>{modal}</h2>
+          <form className="dialog" onSubmit={submit}>
+            <div className="row">
+              <h2>{modal === "Cadastro" ? "Novo produto" : modal}</h2>
+              <button
+                className="plain"
+                type="button"
+                aria-label="Fechar"
+                disabled={busy}
+                onClick={() => open("")}
+              >
+                <X />
+              </button>
+            </div>
             {item && (
               <p>
-                {item.name} · {item.stock} un.
+                {item.name} · {item.stock} {item.unit}
               </p>
             )}
-            {["Cadastro", "Edição"].includes(modal) ? (
+            {["Cadastro", "Edição"].includes(modal) && (
               <>
-                {field("name", "Nome", item?.name)}
-                {field("sku", "Código", item?.sku)}
-                {field(
-                  "cost",
-                  "Custo unitário (R$)",
-                  item && item.cost / 100,
-                  "number",
-                )}
-                {field(
-                  "price",
-                  "Preço de venda (R$)",
-                  item && item.price / 100,
-                  "number",
-                )}
-                {!item && field("stock", "Estoque inicial", 0, "number")}
-                {field(
-                  "minimum",
-                  "Estoque mínimo",
-                  item?.minimum ?? 3,
-                  "number",
-                )}
+                {field("name", "Nome do produto", item?.name)}
+                <div className="pair">
+                  {field("sku", "Código interno", item?.sku)}
+                  {field(
+                    "barcode",
+                    "Código de barras",
+                    item?.barcode,
+                    "text",
+                    false,
+                  )}
+                  {field(
+                    "category",
+                    "Categoria",
+                    item?.category,
+                    "text",
+                    false,
+                  )}
+                  {field("unit", "Unidade", item?.unit || "UN")}
+                  {field(
+                    "location",
+                    "Localização",
+                    item?.location,
+                    "text",
+                    false,
+                  )}
+                  {field("expiry", "Validade", item?.expiry, "date", false)}
+                  <label>
+                    Custo (R$)
+                    <input
+                      type="number"
+                      name="cost"
+                      min="0"
+                      step=".01"
+                      required
+                      defaultValue={cost / 100}
+                      onChange={(e) => setCost(cents(e.target.value))}
+                    />
+                  </label>
+                  {field(
+                    "price",
+                    "Venda (R$)",
+                    item && item.price / 100,
+                    "number",
+                  )}
+                  {!item && field("stock", "Estoque inicial", 0, "number")}
+                  {field(
+                    "minimum",
+                    "Estoque mínimo",
+                    item?.minimum ?? 3,
+                    "number",
+                  )}
+                </div>
+                <label>
+                  Fornecedor
+                  <select name="supplier" defaultValue={item?.supplier}>
+                    <option value="">Sem vínculo</option>
+                    {suppliers.map((c) => (
+                      <option key={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex">
+                  <input
+                    type="checkbox"
+                    defaultChecked={item?.favorite}
+                    name="favorite"
+                  />
+                  Favorito no PDV
+                </label>
+                <details>
+                  <summary>Simular preço de venda</summary>
+                  {calc}
+                </details>
               </>
-            ) : modal === "Venda" ? (
-              <p>
-                Confirmar recebimento de {money(sum)} via {method}?
-              </p>
-            ) : modal === "Fechamento" ? (
+            )}
+            {modal === "Venda" && (
               <>
                 <p>
-                  Esperado em dinheiro {money(cash)}. O próximo caixa começa
-                  zerado.
+                  {lines.length} itens · {money(subtotal)}
                 </p>
-                {field("amount", "Dinheiro contado (R$)", undefined, "number")}
-              </>
-            ) : modal === "Despesa" ? (
-              <>
-                {field("label", "Descrição")}
-                {field("amount", "Valor (R$)", undefined, "number")}
-                <select name="method">
-                  {methods.map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-              </>
-            ) : (
-              <>
-                {modal === "Compra" && (
+                <label>
+                  Desconto (R$)
+                  <input
+                    type="number"
+                    min="0"
+                    step=".01"
+                    max={(subtotal - 1) / 100}
+                    defaultValue="0"
+                    onChange={(e) => cut(cents(e.target.value))}
+                  />
+                </label>
+                <label>
+                  Segundo pagamento
+                  <select
+                    value={second}
+                    onChange={(e) => {
+                      split(e.target.value);
+                      divide(0);
+                    }}
+                  >
+                    <option value="">Sem divisão</option>
+                    {methods
+                      .filter((m) => m !== method)
+                      .map((m) => (
+                        <option key={m}>{m}</option>
+                      ))}
+                  </select>
+                </label>
+                {second && (
+                  <label>
+                    Valor em {second}
+                    <input
+                      type="number"
+                      step=".01"
+                      min=".01"
+                      max={(total - 1) / 100}
+                      required
+                      onChange={(e) => divide(cents(e.target.value))}
+                    />
+                  </label>
+                )}
+                <h3>
+                  {method} · {money(total - partial)}
+                </h3>
+                {method === "Fiado" && (
                   <>
-                    <p>Compra a {money(item!.cost)} por unidade.</p>
                     <label>
-                      Pagamento
-                      <select name="method">
-                        {methods.map((m) => (
-                          <option key={m}>{m}</option>
+                      Cliente
+                      <select required name="contact">
+                        <option value="">Escolha um cliente</option>
+                        {clients.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} · {money(c.credit - debt(c.id))}{" "}
+                            disponíveis
+                          </option>
                         ))}
                       </select>
                     </label>
+                    {field("due", "Vencimento", undefined, "date")}
                   </>
                 )}
-                {field("label", modal === "Compra" ? "Fornecedor" : "Motivo")}
-                {field("q", "Quantidade", 1, "number")}
+                {(method === "Dinheiro" || second === "Dinheiro") && (
+                  <>
+                    <label>
+                      Dinheiro entregue (R$)
+                      <input
+                        type="number"
+                        step=".01"
+                        required
+                        min={
+                          (method === "Dinheiro" ? total - partial : partial) /
+                          100
+                        }
+                        onChange={(e) => give(cents(e.target.value))}
+                      />
+                    </label>
+                    <p>
+                      Troco{" "}
+                      {money(
+                        Math.max(
+                          0,
+                          received -
+                            (method === "Dinheiro" ? total - partial : partial),
+                        ),
+                      )}
+                    </p>
+                  </>
+                )}
+                <strong>Total {money(total)}</strong>
+              </>
+            )}
+            {["Cliente", "Fornecedor"].includes(modal) && (
+              <>
+                {field("name", "Nome")}
+                {field("phone", "Telefone", "", "tel", false)}
+                {modal === "Cliente" &&
+                  field("credit", "Limite de fiado (R$)", 0, "number")}
+              </>
+            )}
+            {["Compra", "Perda", "Inventário"].includes(modal) && (
+              <>
+                {modal === "Compra" ? (
+                  <>
+                    <label>
+                      Fornecedor
+                      <select
+                        name="contact"
+                        defaultValue={
+                          suppliers.find((c) => c.name === item?.supplier)?.id
+                        }
+                      >
+                        <option value="">Compra avulsa</option>
+                        {suppliers.map((c) => (
+                          <option value={c.id} key={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {field(
+                      "cost",
+                      "Custo unitário (R$)",
+                      item!.cost / 100,
+                      "number",
+                    )}
+                    {payment}
+                  </>
+                ) : (
+                  field("label", "Motivo")
+                )}
+                {field(
+                  "q",
+                  modal === "Inventário" ? "Quantidade contada" : "Quantidade",
+                  modal === "Inventário" ? item?.stock : 1,
+                  "number",
+                )}
+              </>
+            )}
+            {[
+              "Despesa",
+              "A pagar",
+              "A receber",
+              "Sangria",
+              "Suprimento",
+              "Abertura",
+            ].includes(modal) && (
+              <>
+                {field(
+                  "label",
+                  "Descrição",
+                  modal === "Abertura" ? "Fundo de troco" : "",
+                )}
+                {field("amount", "Valor (R$)", undefined, "number")}
+                {modal === "Despesa" && payment}
+                {modal.startsWith("A ") &&
+                  field("due", "Vencimento", undefined, "date")}
+              </>
+            )}
+            {modal === "Fechamento" && (
+              <>
+                <p>
+                  Esperado {money(cash)} em dinheiro. O próximo expediente
+                  começa zerado.
+                </p>
+                {field("amount", "Dinheiro contado (R$)", undefined, "number")}
+              </>
+            )}
+            {modal === "Baixa" && ref && (
+              <>
+                <p>Saldo {money(balance(ref))}</p>
+                {field(
+                  "amount",
+                  "Valor da baixa (R$)",
+                  balance(ref) / 100,
+                  "number",
+                )}
+                {payment}
+              </>
+            )}
+            {modal === "Estorno" && ref && (
+              <p>
+                Estornar a venda #{ref.id} de {money(ref.amount)} e devolver os
+                itens ao estoque?
+              </p>
+            )}
+            {modal === "Comprovante" && ref && (
+              <>
+                <h3>{shop}</h3>
+                <small>
+                  Venda #{ref.id} ·{" "}
+                  {new Date(ref.created).toLocaleString("pt-BR")} · Sem valor
+                  fiscal
+                </small>
+                {ref.items.map((i) => (
+                  <article key={i.id}>
+                    {i.q} × {i.name}
+                    <b>{money(i.q * i.price)}</b>
+                  </article>
+                ))}
+                <p>Desconto {money(ref.discount)}</p>
+                <strong>Total {money(ref.amount)}</strong>
+                {Object.entries(ref.payments).map(([m, v]) => (
+                  <p key={m}>
+                    {m} · {money(v)}
+                  </p>
+                ))}
+                <div className="actions">
+                  <button type="button" onClick={() => window.print()}>
+                    <Printer />
+                    Imprimir
+                  </button>
+                  {!entries.some((e) => e.reference === ref.id) && (
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => show("Estorno", undefined, ref)}
+                    >
+                      Estornar
+                    </button>
+                  )}
+                </div>
               </>
             )}
             {error && <p role="alert">{error}</p>}
-            <div className="actions">
-              <button type="button" disabled={busy} onClick={() => open("")}>
-                Cancelar
-              </button>
-              <button disabled={busy}>
+            {modal !== "Comprovante" && (
+              <button className="wide" disabled={busy}>
                 {busy ? "Salvando…" : "Confirmar"}
               </button>
-            </div>
+            )}
           </form>
         </div>
       )}
-    </>
+    </div>
   );
 }

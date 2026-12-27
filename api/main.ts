@@ -55,14 +55,15 @@ class Store {
   ) {
     auth(r);
     res.set("Cache-Control", "no-store");
-    const [products, entries] = await db.$transaction(
+    const [products, entries, contacts] = await db.$transaction(
       [
         db.product.findMany({ orderBy: { name: "asc" } }),
         db.entry.findMany({ orderBy: { id: "desc" } }),
+        db.contact.findMany({ orderBy: { name: "asc" } }),
       ],
       { isolationLevel: "RepeatableRead" },
     );
-    return { products, entries };
+    return { products, entries, contacts };
   }
   @Post("store") async write(@Req() r: any) {
     auth(r);
@@ -83,4 +84,7 @@ class Store {
 }
 @Module({ controllers: [Store] })
 class App {}
-NestFactory.create(App).then((app) => app.listen(4312, "127.0.0.1"));
+NestFactory.create(App).then((app) => {
+  app.getHttpServer().keepAliveTimeout = 65000;
+  return app.listen(4312, "127.0.0.1");
+});
