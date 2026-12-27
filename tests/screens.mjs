@@ -183,7 +183,18 @@ try {
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
     await page.getByText(/1 venda aguardando/).waitFor({ timeout: 6000 });
     await page.context().setOffline(false);
+    const uploaded = page.waitForResponse(
+      (r) => r.url().endsWith("/api/store") && r.request().method() === "POST",
+    );
+    const refreshed = page.waitForResponse(
+      (r) => r.url().endsWith("/api/store") && r.request().method() === "GET",
+    );
     await page.getByRole("button", { name: "Sincronizar vendas" }).click();
+    const result = await uploaded;
+    console.log("Sincronização", result.status());
+    assert.ok(result.ok(), await result.text());
+    const latest = await refreshed;
+    assert.equal((await latest.json()).products[0].stock, 0);
     await page
       .getByText(/1 venda aguardando/)
       .waitFor({ state: "hidden", timeout: 10000 });
