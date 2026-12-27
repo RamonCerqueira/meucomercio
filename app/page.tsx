@@ -94,6 +94,9 @@ const colors = ["#0aad79", "#4d83d1", "#e8a341", "#8d77d6", "#91a4bd"];
 const days = () => Array.from({ length: 7 }, (_, i) => ago(6 - i));
 export default function Home() {
   const writing = useRef(false);
+  const pendingOperation = useRef<{ payload: string; key: string } | undefined>(
+    undefined,
+  );
   const [gate, unlock] = useState<Gate>();
 
   function dataIdentity() {
@@ -127,20 +130,28 @@ export default function Home() {
     [person, view] = useState<Contact>(),
     [period, range] = useState(1);
   async function run(body?: unknown, path = "store") {
-    if (busy) return;
+    if (busy || writing.current) return;
     writing.current = !!body;
     lock(true);
     err("");
     tell("");
     try {
       if (body) {
+        const encoded = JSON.stringify(body);
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          "x-identity": dataIdentity(),
+        };
+        if (path === "store") {
+          const payload = dataIdentity() + ":" + encoded;
+          if (pendingOperation.current?.payload !== payload)
+            pendingOperation.current = { payload, key: crypto.randomUUID() };
+          headers["Idempotency-Key"] = pendingOperation.current.key;
+        }
         const r = await fetch("/api/" + path, {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-identity": dataIdentity(),
-          },
-          body: JSON.stringify(body),
+          headers,
+          body: encoded,
         });
         if (r.status === 401 || path === "logout") {
           set(undefined);
@@ -176,6 +187,7 @@ export default function Home() {
         if (path === "enter") unlock(undefined);
         if (path === "store") {
           const saved = await r.json();
+          pendingOperation.current = undefined;
           open("");
           tell("Registro salvo.");
           if (modal === "Venda") {
@@ -205,11 +217,18 @@ export default function Home() {
       }
       if (!r.ok)
         throw Error("Não foi possível atualizar. Recarregue a página.");
-      set(await r.json());
+      const fresh: Data = await r.json();
+      if (fresh.me.posOnly) {
+        go(1);
+        if (method === "Fiado") pay("Pix");
+      }
+      set(fresh);
     } catch (e) {
       err(
         e instanceof TypeError
-          ? "Sem conexão. Verifique o histórico antes de repetir."
+          ? pendingOperation.current
+            ? "Sem confirmação. Envie os mesmos dados novamente nesta janela para consultar ou concluir a operação sem duplicar."
+            : "Sem conexão. Verifique o histórico antes de repetir."
           : (e as Error).message,
       );
     } finally {
@@ -219,6 +238,7 @@ export default function Home() {
     }
   }
   function nav(i: number) {
+    if (data?.me.posOnly && i !== 1) return;
     go(i);
     toggle(false);
     choose("Todos");
@@ -309,6 +329,7 @@ export default function Home() {
       />
     );
   const { products, entries, contacts } = data;
+  const restricted = data.me.posOnly;
   const shop = data.shop.name;
   const clients = contacts.filter((c) => c.kind === "Cliente"),
     suppliers = contacts.filter((c) => c.kind === "Fornecedor");
@@ -449,7 +470,7 @@ export default function Home() {
       />
     </div>
   );
-  const newProduct = (
+  const newProduct = !restricted && (
     <button onClick={() => show("Cadastro")}>
       <Plus />
       Novo produto
@@ -666,6 +687,7 @@ export default function Home() {
       <nav className={menu ? "shown" : ""}>
         {brand}
         {tabs.map((t, i) => {
+          if (restricted && i !== 1) return null;
           const Icon = icons[i];
           return (
             <div key={t}>
@@ -708,16 +730,23 @@ export default function Home() {
           <button className="plain" title="Alternar tema" onClick={mode}>
             {dark ? <Sun /> : <Moon />}
           </button>
-          <button className="plain" title="Alertas" onClick={() => nav(10)}>
-            <Bell />
-            {low.length + soon.length + expiring.length || ""}
-          </button>
-          <button className="plain profile" onClick={() => nav(11)}>
+          {!restricted && (
+            <button className="plain" title="Alertas" onClick={() => nav(10)}>
+              <Bell />
+              {low.length + soon.length + expiring.length || ""}
+            </button>
+          )}
+          <button
+            className="plain profile"
+            disabled={restricted}
+            onClick={() => nav(11)}
+          >
             <i>{shop.slice(0, 1)}</i>
             <span>
               {shop}
               <small>
-                {data.me.name} · {data.me.admin ? "Admin" : "Operador"}
+                {data.me.name} ·{" "}
+                {data.me.admin ? "Admin" : restricted ? "PDV" : "Operador"}
               </small>
             </span>
           </button>
@@ -801,7 +830,7 @@ export default function Home() {
                     em até 7 dias
                   </div>
                 </div>
-                {low.length > 0 && (
+                {!restricted && low.length > 0 && (
                   <button
                     className="ghost"
                     onClick={() => {
@@ -925,7 +954,9 @@ export default function Home() {
                     <p>
                       {products.length
                         ? "Tente outro nome, código ou categoria."
-                        : "Informe o preço e a quantidade disponível para começar a vender."}
+                        : restricted
+                          ? "Peça ao administrador para cadastrar produtos."
+                          : "Informe o preço e a quantidade disponível para começar a vender."}
                     </p>
                     {products.length ? (
                       <button
@@ -1065,7 +1096,7 @@ export default function Home() {
                     Subtotal<strong>{money(subtotal)}</strong>
                   </div>
                   <div className="chips">
-                    {[...methods, "Fiado"].map((m) => (
+                    {(restricted ? methods : [...methods, "Fiado"]).map((m) => (
                       <button
                         className={method === m ? "picked" : "ghost"}
                         key={m}
@@ -1391,17 +1422,19 @@ export default function Home() {
                 <p>
                   {lines.length} itens · {money(subtotal)}
                 </p>
-                <label>
-                  Desconto (R$)
-                  <input
-                    type="number"
-                    min="0"
-                    step=".01"
-                    max={(subtotal - 1) / 100}
-                    defaultValue="0"
-                    onChange={(e) => cut(cents(e.target.value))}
-                  />
-                </label>
+                {!restricted && (
+                  <label>
+                    Desconto (R$)
+                    <input
+                      type="number"
+                      min="0"
+                      step=".01"
+                      max={(subtotal - 1) / 100}
+                      defaultValue="0"
+                      onChange={(e) => cut(cents(e.target.value))}
+                    />
+                  </label>
+                )}
                 <label>
                   Segundo pagamento
                   <select
@@ -1625,15 +1658,16 @@ export default function Home() {
                   >
                     Concluir sem imprimir
                   </button>
-                  {!entries.some((e) => e.reference === ref.id) && (
-                    <button
-                      type="button"
-                      className="ghost"
-                      onClick={() => show("Estorno", undefined, ref)}
-                    >
-                      Estornar
-                    </button>
-                  )}
+                  {!restricted &&
+                    !entries.some((e) => e.reference === ref.id) && (
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => show("Estorno", undefined, ref)}
+                      >
+                        Estornar
+                      </button>
+                    )}
                 </div>
               </>
             )}

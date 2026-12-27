@@ -40,48 +40,55 @@ model Product {
 }
 
 model Entry {
-  shop      Int      @default(dbgenerated())
-  operator  Int?
-  id        Int      @id @default(autoincrement())
-  kind      String
-  label     String
-  amount    Int
-  method    String
-  margin    Int
-  items     Json
-  contact   Int?
-  due       String   @default("")
-  reference Int?
-  discount  Int      @default(0)
-  payments  Json     @default("{}")
-  created   DateTime @default(now()) @db.Timestamptz
+  requestId   String?  @db.Uuid
+  requestHash String?
+  shop        Int      @default(dbgenerated())
+  operator    Int?
+  id          Int      @id @default(autoincrement())
+  kind        String
+  label       String
+  amount      Int
+  method      String
+  margin      Int
+  items       Json
+  contact     Int?
+  due         String   @default("")
+  reference   Int?
+  discount    Int      @default(0)
+  payments    Json     @default("{}")
+  created     DateTime @default(now()) @db.Timestamptz
 
+  @@unique([shop, requestId], map: "entries_request")
+  @@index([shop, kind, id], map: "entries_shop_kind_id")
+  @@index([shop, reference], map: "entries_shop_reference")
+  @@index([shop, contact], map: "entries_shop_contact")
   @@map("entries")
 }
 
 model Shop {
   document String? @unique
-  id      Int    @id @default(autoincrement())
-  name    String
-  code    String @unique
-  secret  String
-  seats   Int    @default(5)
-  monthly Int    @default(5990)
-  plan String @default("Profissional")
-  due String?
-  grace Int @default(0)
-  blocked Boolean @default(false)
+  id       Int     @id @default(autoincrement())
+  name     String
+  code     String  @unique
+  secret   String
+  seats    Int     @default(5)
+  monthly  Int     @default(5990)
+  plan     String  @default("Profissional")
+  due      String?
+  grace    Int     @default(0)
+  blocked  Boolean @default(false)
 
   @@map("shops")
 }
 
 model Member {
-  id     Int     @id @default(autoincrement())
-  shop   Int
-  name   String
-  secret String
-  admin  Boolean @default(false)
-  active Boolean @default(true)
+  posOnly Boolean @default(false)
+  id      Int     @id @default(autoincrement())
+  shop    Int
+  name    String
+  secret  String
+  admin   Boolean @default(false)
+  active  Boolean @default(true)
 
   @@map("members")
 }

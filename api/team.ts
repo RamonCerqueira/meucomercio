@@ -21,7 +21,13 @@ export async function verify(value: string, stored: string) {
   const attempt = (await derive(value, salt || "invalid", 64)) as Buffer;
   return !!key && timingSafeEqual(attempt, Buffer.from(key, "hex"));
 }
-export const publicMember = { id: true, name: true, admin: true, active: true };
+export const publicMember = {
+  id: true,
+  name: true,
+  admin: true,
+  active: true,
+  posOnly: true,
+};
 export const publicShop = {
   id: true,
   name: true,
@@ -59,7 +65,17 @@ export async function provision(db: PrismaClient, body: unknown) {
   });
 }
 const command = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("add"), name: title, password }),
+  z.object({
+    action: z.literal("add"),
+    name: title,
+    password,
+    posOnly: z.boolean().default(true),
+  }),
+  z.object({
+    action: z.literal("access"),
+    id: z.number().int().positive(),
+    posOnly: z.boolean(),
+  }),
   z.object({ action: z.literal("toggle"), id: z.number().int().positive() }),
   z.object({ action: z.literal("rename"), name: title }),
   z.object({
@@ -99,6 +115,17 @@ export async function manage(
           : null;
       if ("id" in a && !target)
         throw new BadRequestException("Usuário inválido.");
+      if (a.action === "access") {
+        if (target!.admin)
+          throw new BadRequestException(
+            "Não é possível alterar o acesso do administrador.",
+          );
+        return tx.member.update({
+          where: { id: a.id },
+          data: { posOnly: a.posOnly },
+          select: publicMember,
+        });
+      }
       if (a.action === "reset")
         return tx.member.update({
           where: { id: a.id },
@@ -122,7 +149,13 @@ export async function manage(
           select: publicMember,
         });
       return tx.member.create({
-        data: { shop, name: a.name, secret, admin: bootstrap },
+        data: {
+          shop,
+          name: a.name,
+          secret,
+          admin: bootstrap,
+          posOnly: !bootstrap && a.posOnly,
+        },
         select: publicMember,
       });
     },

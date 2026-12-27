@@ -16,6 +16,7 @@ try {
     "003_tenants",
     "004_billing",
     "005_document",
+    "006_checkout",
   ]) {
     for (const sql of readFileSync(
       "prisma/migrations/" + m + "/migration.sql",

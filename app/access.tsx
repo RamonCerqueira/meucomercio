@@ -9,7 +9,13 @@ import {
   KeyRound,
 } from "lucide-react";
 import { brand, Shop, money } from "./visual";
-type Member = { id: number; name: string; admin: boolean; active: boolean };
+type Member = {
+  id: number;
+  name: string;
+  admin: boolean;
+  active: boolean;
+  posOnly: boolean;
+};
 export type Gate = { name: string; users: Member[]; seats: number };
 export type Account = {
   shop: {
@@ -283,12 +289,43 @@ export function Team({
                 {u.id === me.id ? " (você)" : ""}
               </b>
               <small>
-                {u.admin ? "Administrador" : "Operador"} ·{" "}
-                {u.active ? "Ativo" : "Inativo"}
+                {u.admin
+                  ? "Administrador"
+                  : u.posOnly
+                    ? "Somente PDV"
+                    : "Operador completo"}{" "}
+                · {u.active ? "Ativo" : "Inativo"}
               </small>
             </div>
             {me.admin && (
               <div className="actions">
+                {!u.admin && (
+                  <button
+                    className="ghost"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          u.posOnly
+                            ? "Liberar estoque, financeiro, fiado, descontos e estornos para " +
+                                u.name +
+                                "?"
+                            : "Restringir " +
+                                u.name +
+                                " a vendas sem fiado nem desconto?",
+                        )
+                      )
+                        void run(
+                          { action: "access", id: u.id, posOnly: !u.posOnly },
+                          "team",
+                        );
+                    }}
+                  >
+                    {u.posOnly
+                      ? "Liberar operação completa"
+                      : "Restringir ao PDV"}
+                  </button>
+                )}
                 <button
                   className="ghost"
                   onClick={() => {
@@ -319,7 +356,12 @@ export function Team({
               e.preventDefault();
               const fields = Object.fromEntries(new FormData(e.currentTarget));
               await run(
-                { ...fields, action: adding ? "add" : "reset", id: target?.id },
+                {
+                  ...fields,
+                  posOnly: fields.posOnly === "yes",
+                  action: adding ? "add" : "reset",
+                  id: target?.id,
+                },
                 "team",
               );
               edit(undefined);
@@ -331,9 +373,17 @@ export function Team({
             </h3>
             {adding && (
               <>
+                <label>
+                  Perfil de acesso
+                  <select name="posOnly">
+                    <option value="yes">Somente PDV</option>
+                    <option value="no">Operador completo</option>
+                  </select>
+                </label>
                 <p>
-                  Operadores acessam vendas, estoque e dados financeiros. Apenas
-                  o administrador gerencia a equipe.
+                  Somente PDV permite vender sem fiado nem desconto e imprimir o
+                  cupom. O operador completo também acessa custos, estoque,
+                  financeiro e estornos.
                 </p>
                 <label>
                   Nome do usuário

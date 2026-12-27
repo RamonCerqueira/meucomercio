@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
+import { allowed } from "./license";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,6 +20,7 @@ test("Venda, estoque, concorrência e caixa", async () => {
       "003_tenants",
       "004_billing",
       "005_document",
+      "006_checkout",
     ])
       for (const sql of readFileSync(
         `prisma/migrations/${migration}/migration.sql`,
@@ -168,6 +171,34 @@ test("Venda, estoque, concorrência e caixa", async () => {
     const add = (name: string) =>
       manage(db, identity, { action: "add", name, password: "teste-equipe" });
     const employee = await add("Caixa");
+    const cashier = { shop: 1, user: employee.id };
+    const key = randomUUID();
+    const responses = await Promise.all([
+      persist(db, sale, cashier, key),
+      persist(db, sale, cashier, key),
+    ]);
+    assert.equal(responses[0].id, responses[1].id);
+    assert.equal((await first()).stock, 2);
+    await assert.rejects(
+      persist(db, { ...sale, method: "Pix" }, cashier, key),
+      /outros dados/,
+    );
+    await assert.rejects(
+      persist(db, { ...sale, discount: 1 }, cashier),
+      /restrito/,
+    );
+    await assert.rejects(persist(db, credit, cashier), /restrito/);
+    await assert.rejects(
+      persist(db, { kind: "Estorno", reference: responses[0].id }, cashier),
+      /restrito/,
+    );
+    await manage(db, identity, {
+      action: "access",
+      id: employee.id,
+      posOnly: false,
+    });
+    await persist(db, { kind: "Estorno", reference: responses[0].id }, cashier);
+    assert.equal((await first()).stock, 4);
     await assert.rejects(
       manage(
         db,
@@ -211,4 +242,13 @@ test("Venda, estoque, concorrência e caixa", async () => {
     await db.$executeRawUnsafe("DROP SCHEMA " + schema + " CASCADE");
     await db.$disconnect();
   }
+});
+test("A tolerância inclui o último dia e respeita bloqueio manual", () => {
+  const subscription = { due: "2028-02-28", grace: 1, blocked: false };
+  allowed(subscription, "2028-02-29");
+  assert.throws(() => allowed(subscription, "2028-03-01"), /vencida/);
+  assert.throws(
+    () => allowed({ ...subscription, blocked: true }, "2028-02-27"),
+    /suspenso/,
+  );
 });

@@ -161,7 +161,7 @@ class Store {
     const session = auth(r);
     try {
       const result = await manage(db, session, r.body);
-      if (["toggle", "reset"].includes(r.body.action))
+      if (["toggle", "reset", "access"].includes(r.body.action))
         for (const [key, v] of sessions)
           if (
             v.shop === session.shop &&
@@ -193,6 +193,21 @@ class Store {
           where: { id: session.shop },
           select: publicShop,
         });
+        if (me.posOnly) {
+          const products = await tx.product.findMany({
+            where,
+            orderBy: { name: "asc" },
+            omit: { cost: true, supplier: true },
+          });
+          return {
+            me,
+            shop: { id: shop.id, name: shop.name },
+            users: [me],
+            products,
+            entries: [],
+            contacts: [],
+          };
+        }
         const users = await tx.member.findMany({
           where,
           select: publicMember,
@@ -204,6 +219,7 @@ class Store {
         });
         const entries = await tx.entry.findMany({
           where,
+          omit: { requestId: true, requestHash: true },
           orderBy: { id: "desc" },
         });
         const contacts = await tx.contact.findMany({
@@ -217,7 +233,18 @@ class Store {
   }
   @Post("store") async write(@Req() r: any) {
     try {
-      return await save(db, r.body, auth(r));
+      const identity = auth(r);
+      const key = z.uuid().safeParse(r.headers["idempotency-key"]);
+      if (!key.success)
+        throw new BadRequestException("Atualize a página antes de continuar.");
+      const saved = await save(db, r.body, identity, key.data);
+      const { requestHash, requestId, margin, items, ...receipt } = saved;
+      return {
+        ...receipt,
+        items: (
+          items as { id: number; name: string; q: number; price: number }[]
+        ).map(({ id, name, q, price }) => ({ id, name, q, price })),
+      };
     } catch (e) {
       invalid(e);
     }

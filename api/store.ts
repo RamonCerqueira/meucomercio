@@ -1,5 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { createHash } from "node:crypto";
+import { ForbiddenException } from "@nestjs/common";
 const num = z.number().int().min(0).max(99999999),
   positive = num.min(1),
   str = z.string().trim().min(1).max(120);
@@ -80,13 +82,41 @@ const action = z.discriminatedUnion("kind", [
 ]);
 export class Invalid extends Error {}
 import { scope, member, Identity } from "./team";
-export function save(db: PrismaClient, body: unknown, identity: Identity) {
+export function save(
+  db: PrismaClient,
+  body: unknown,
+  identity: Identity,
+  requestId?: string,
+) {
   const a = action.parse(body);
+  const requestHash = requestId
+    ? createHash("sha256").update(JSON.stringify(a)).digest("hex")
+    : undefined;
   return db.$transaction(
     async (tx) => {
       await scope(tx, identity.shop);
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(4312,${identity.shop}::int)`;
-      await member(tx, identity);
+      const actor = await member(tx, identity);
+      if (
+        actor.posOnly &&
+        (a.kind !== "Venda" || a.method === "Fiado" || a.contact || a.discount)
+      )
+        throw new ForbiddenException(
+          "Perfil restrito a vendas à vista sem desconto.",
+        );
+      if (requestId) {
+        const previous = await tx.entry.findUnique({
+          where: { shop_requestId: { shop: identity.shop, requestId } },
+        });
+        if (previous) {
+          if (
+            previous.requestHash !== requestHash ||
+            previous.operator !== identity.user
+          )
+            throw new Invalid("A operação já foi registrada com outros dados.");
+          return previous;
+        }
+      }
       const kind = a.kind;
       let payments: Record<string, number> = {},
         contact = "contact" in a ? a.contact : undefined,
@@ -285,6 +315,8 @@ export function save(db: PrismaClient, body: unknown, identity: Identity) {
         throw new Invalid("Valor acima do limite.");
       return tx.entry.create({
         data: {
+          requestId,
+          requestHash,
           operator: identity.user,
           kind,
           label,

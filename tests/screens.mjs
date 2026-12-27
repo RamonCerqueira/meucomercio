@@ -11,6 +11,7 @@ try {
     deviceScaleFactor: 0.65,
   });
   const errors = [];
+  let lostReceipt = false;
   page.on("pageerror", (e) => errors.push(e.message));
   if (process.env.TEST_API === "isolated")
     await page.route("**/api/**", async (route) => {
@@ -18,6 +19,17 @@ try {
       const response = await route.fetch({
         url: "http://127.0.0.1:14312" + url.pathname.slice(4),
       });
+      if (
+        !lostReceipt &&
+        url.pathname === "/api/store" &&
+        route.request().method() === "POST" &&
+        route.request().postDataJSON().kind === "Venda" &&
+        response.ok()
+      ) {
+        lostReceipt = true;
+        await route.abort("failed");
+        return;
+      }
       await route.fulfill({ response });
     });
   await page.goto("http://127.0.0.1:4311");
@@ -82,7 +94,10 @@ try {
     await page.getByText(/Disponível para adicionar: 1/).waitFor();
     await page.keyboard.press("F4");
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+    await page.getByText(/Sem confirmação/).waitFor();
+    await page.getByRole("button", { name: "Confirmar", exact: true }).click();
     await page.getByText("Deseja imprimir o cupom?").waitFor();
+    await page.getByText(/Repor estoque · Produto de teste \(1 UN\)/).waitFor();
     await page.getByText(/Repor estoque ·/).waitFor();
     await page.evaluate(() => {
       window.print = () => {
@@ -129,6 +144,30 @@ try {
       )
         errors.push("Overflow " + width + " " + i);
     }
+  }
+  if (process.env.TEST_API === "isolated") {
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("button", { name: "Sair da loja" }).click();
+    await page.locator("input[name=code]").fill(process.env.TEST_STORE_CODE);
+    await page.locator("input[name=password]").fill(process.env.STORE_PASSWORD);
+    await page.getByText("Abrir loja").click();
+    await page.locator("select[name=id]").selectOption({ label: "Equipe" });
+    await page
+      .locator("input[name=password]")
+      .fill(process.env.TEST_USER_PASSWORD);
+    const snapshot = page.waitForResponse(
+      (r) => r.url().endsWith("/api/store") && r.status() === 200,
+    );
+    await page.getByText("Entrar na loja").click();
+    const payload = await (await snapshot).json();
+    assert.equal(payload.me.posOnly, true);
+    assert.deepEqual(payload.entries, []);
+    assert.deepEqual(payload.contacts, []);
+    assert.ok(!("cost" in payload.products[0]));
+    await page.locator(".tiles button").first().waitFor();
+    assert.equal(await page.locator("nav div button").count(), 1);
+    assert.equal(await page.getByText("Fiado", { exact: true }).count(), 0);
   }
   assert.deepEqual(errors, []);
   console.log("Login e 12 módulos verificados em 1440 e 390px");
