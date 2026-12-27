@@ -1,3 +1,4 @@
+import { allowed } from "./license";
 import { PrismaClient, Prisma } from "@prisma/client";
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -27,12 +28,16 @@ export const publicShop = {
   code: true,
   seats: true,
   monthly: true,
+  plan: true,
+  due: true,
+  grace: true,
 };
 export type Identity = { shop: number; user: number };
 export async function scope(tx: Prisma.TransactionClient, shop: number) {
   await tx.$queryRaw`SELECT set_config('app.shop',${String(shop)},true)`;
 }
 export async function member(tx: Prisma.TransactionClient, identity: Identity) {
+  allowed(await tx.shop.findUniqueOrThrow({ where: { id: identity.shop } }));
   const m = await tx.member.findFirst({
     where: { id: identity.user, shop: identity.shop, active: true },
     select: publicMember,
@@ -77,6 +82,7 @@ export async function manage(
       await tx.$queryRaw`SELECT id FROM shops WHERE id=${shop} FOR UPDATE`;
       const store = await tx.shop.findUniqueOrThrow({ where: { id: shop } });
       if (bootstrap) {
+        allowed(store);
         if (a.action !== "add" || (await tx.member.count({ where: { shop } })))
           throw new ForbiddenException();
       } else if (!(await member(tx, identity)).admin)

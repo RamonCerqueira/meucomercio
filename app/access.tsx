@@ -10,13 +10,16 @@ import {
 } from "lucide-react";
 import { brand, Shop, money } from "./visual";
 type Member = { id: number; name: string; admin: boolean; active: boolean };
-export type Gate = { name: string; users: Member[] };
+export type Gate = { name: string; users: Member[]; seats: number };
 export type Account = {
   shop: {
     name: string;
     code: string;
     seats: number;
     monthly: number;
+    plan: string;
+    due: string | null;
+    grace: number;
     id: number;
   };
   me: Member;
@@ -56,7 +59,7 @@ export function Access({
           onSubmit={(e) => {
             e.preventDefault();
             const f = Object.fromEntries(new FormData(e.currentTarget));
-            if (!gate) localStorage.storeCode = String(f.code);
+            localStorage.removeItem("storeCode");
             reveal(false);
             void run(
               !gate
@@ -80,21 +83,19 @@ export function Access({
             {!gate
               ? "Abra sua loja para acessar a equipe."
               : setup
-                ? "Este será o primeiro dos 5 usuários da loja. Use uma senha pessoal diferente da senha da loja."
+                ? "Este será o primeiro de " +
+                  gate.seats +
+                  " usuários da loja. Use uma senha pessoal diferente da senha da loja."
                 : "Escolha seu usuário e entre com a senha pessoal."}
           </p>
           {!gate ? (
             <label>
-              Código da loja
+              CPF ou CNPJ do contratante
               <input
                 name="code"
-                defaultValue={
-                  typeof window === "undefined"
-                    ? "meucomercio"
-                    : localStorage.storeCode || "meucomercio"
-                }
+                placeholder="CPF ou CNPJ da loja"
                 required
-                autoComplete="organization"
+                autoComplete="off"
               />
             </label>
           ) : setup ? (
@@ -204,10 +205,19 @@ export function Team({
         <div className="row">
           <div>
             <h3>{shop.name}</h3>
-            <small>Código de acesso · {shop.code}</small>
+            <small>Contrato Meu Comércio</small>
           </div>
           <div>
-            <b>Plano Profissional</b>
+            <b>Plano {shop.plan}</b>
+            <small>
+              {shop.due
+                ? "Vencimento " +
+                  shop.due.split("-").reverse().join("/") +
+                  " · " +
+                  shop.grace +
+                  " dias de tolerância"
+                : "Sem vencimento definido"}
+            </small>
             <small>{money(shop.monthly)} / mês por loja</small>
           </div>
         </div>

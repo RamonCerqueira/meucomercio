@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { allowed, schedule } from "./license";
 import "dotenv/config";
 import {
   Controller,
@@ -99,17 +100,21 @@ class Store {
       .safeParse(r.body);
     if (!parsed.success) throw new UnauthorizedException();
     const { code, password } = parsed.data;
-    limit("shop:" + code);
-    const shop = await db.shop.findUnique({ where: { code } });
+    const document = code.replace(/[.\/\s-]/g, "").toUpperCase();
+    limit("shop:" + document);
+    const shop = await db.shop.findFirst({
+      where: { OR: [{ document }, { code, document: null }] },
+    });
     const valid = await verify(password, shop?.secret || "");
     if (!shop || !valid) throw new UnauthorizedException();
+    allowed(shop);
     const users = await db.member.findMany({
       where: { shop: shop.id, active: true },
       select: publicMember,
       orderBy: { name: "asc" },
     });
     issue(r, res, shop.id);
-    return { name: shop.name, users };
+    return { name: shop.name, users, seats: shop.seats };
   }
   @Post("enter") async enter(
     @Req() r: any,
@@ -118,6 +123,7 @@ class Store {
     const session = auth(r, true);
     if (session.user) throw new UnauthorizedException();
     const shop = session.shop;
+    allowed(await db.shop.findUniqueOrThrow({ where: { id: shop } }));
     limit("enter:" + shop);
     try {
       let id: number;
@@ -234,5 +240,6 @@ async function main() {
   const app = await NestFactory.create(App);
   app.getHttpServer().keepAliveTimeout = 65000;
   await app.listen(Number(process.env.API_PORT || 4312), "127.0.0.1");
+  schedule(db);
 }
 void main();

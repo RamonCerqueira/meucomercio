@@ -1,4 +1,28 @@
 @import "tailwindcss";
+.stock-warning {
+  border: 1px solid #dc9a3280;
+  background: #dfa12a15;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .shell:has(.overlay) .dialog {
+    max-width: 76mm;
+    padding: 2mm;
+    font-size: 11px;
+  }
+  .dialog article {
+    padding: 6px 0;
+  }
+  .dialog strong {
+    font-size: 16px;
+  }
+}
 :root,
 .shell {
   --ink: #172d32;

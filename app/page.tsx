@@ -164,7 +164,7 @@ export default function Home() {
         }
         if (!r.ok)
           throw Error(
-            r.status === 400
+            r.status === 400 || r.status === 403
               ? (await r.json()).message
               : "Falha ao salvar. Confira o histórico.",
           );
@@ -189,7 +189,8 @@ export default function Home() {
         cache: "no-store",
         headers: { "x-identity": dataIdentity() },
       });
-      if (r.status === 401) {
+      if (r.status === 401 || r.status === 403) {
+        if (r.status === 403) err((await r.json()).message);
         set(undefined);
         unlock(undefined);
         view(undefined);
@@ -312,6 +313,14 @@ export default function Home() {
   const clients = contacts.filter((c) => c.kind === "Cliente"),
     suppliers = contacts.filter((c) => c.kind === "Fornecedor");
   const low = products.filter((p) => p.stock <= p.minimum);
+  const out = low.filter((p) => !p.stock);
+  const expiring = products.filter(
+    (p) => p.stock > 0 && p.expiry && p.expiry <= ago(-7),
+  );
+  const afterSale =
+    modal === "Comprovante" && ref
+      ? low.filter((p) => ref.items.some((i) => i.id === p.id))
+      : [];
   const lines = products.filter((p) => cart[p.id]);
   const subtotal = lines.reduce((n, p) => n + cart[p.id] * p.price, 0);
   const total = subtotal - discount;
@@ -701,7 +710,7 @@ export default function Home() {
           </button>
           <button className="plain" title="Alertas" onClick={() => nav(10)}>
             <Bell />
-            {low.length + soon.length || ""}
+            {low.length + soon.length + expiring.length || ""}
           </button>
           <button className="plain profile" onClick={() => nav(11)}>
             <i>{shop.slice(0, 1)}</i>
@@ -781,6 +790,37 @@ export default function Home() {
             </div>
           </div>
           {notice && <p role="status">{notice}</p>}
+          {[0, 1, 3, 10].includes(tab) && !!(low.length + expiring.length) && (
+            <section className="stock-warning" role="status">
+              <div className="row">
+                <div>
+                  <b>Alertas de estoque</b>
+                  <div>
+                    {out.length} sem estoque · {low.length - out.length} no
+                    mínimo ou abaixo · {expiring.length} com validade vencida ou
+                    em até 7 dias
+                  </div>
+                </div>
+                {low.length > 0 && (
+                  <button
+                    className="ghost"
+                    onClick={() => {
+                      nav(3);
+                      choose("Reposição");
+                    }}
+                  >
+                    Ver reposição
+                  </button>
+                )}
+              </div>
+              {expiring.map((p) => (
+                <div key={p.id}>
+                  {p.name} · {p.expiry < day() ? "Venceu em" : "Vence em"}{" "}
+                  {date(p.expiry)}
+                </div>
+              ))}
+            </section>
+          )}
           {error && !modal && <p role="alert">{error}</p>}
           {tab === 0 && (
             <>
@@ -912,7 +952,13 @@ export default function Home() {
                           {p.favorite ? <Star /> : <Package />}
                         </i>
                         <small>
-                          {p.sku} · {p.stock} {p.unit}
+                          {p.sku} ·{" "}
+                          {p.stock
+                            ? Math.max(0, p.stock - (cart[p.id] || 0)) +
+                              " " +
+                              p.unit +
+                              " disponíveis"
+                            : "Esgotado"}
                         </small>
                         <b>{p.name}</b>
                         <div className="row">
@@ -987,12 +1033,27 @@ export default function Home() {
                         <small>
                           {money(p.price)} por {p.unit}
                         </small>
+                        <small
+                          aria-live="polite"
+                          className={
+                            p.stock - cart[p.id] <= p.minimum ? "danger" : ""
+                          }
+                        >
+                          Em estoque: {p.stock} {p.unit} · Disponível para
+                          adicionar: {Math.max(0, p.stock - cart[p.id])}{" "}
+                          {p.unit}
+                          {p.stock - cart[p.id] <= p.minimum ? " · Repor" : ""}
+                        </small>
                         <div className="actions">
                           <button className="ghost" onClick={() => qty(p, -1)}>
                             <Minus />
                           </button>
                           {cart[p.id]}
-                          <button className="ghost" onClick={() => qty(p, 1)}>
+                          <button
+                            className="ghost"
+                            disabled={cart[p.id] >= p.stock}
+                            onClick={() => qty(p, 1)}
+                          >
                             <Plus />
                           </button>
                         </div>
@@ -1525,7 +1586,7 @@ export default function Home() {
                 </small>
                 {ref.items.map((i) => (
                   <article key={i.id}>
-                    {i.q} × {i.name}
+                    {i.q} × {i.name} · {money(i.price)} cada
                     <b>{money(i.q * i.price)}</b>
                   </article>
                 ))}
@@ -1536,10 +1597,33 @@ export default function Home() {
                     {m} · {money(v)}
                   </p>
                 ))}
+                {entries.some(
+                  (e) => e.kind === "Estorno" && e.reference === ref.id,
+                ) && <b>Venda estornada</b>}
+                <div className="no-print">
+                  {afterSale.length > 0 && (
+                    <div className="stock-warning">
+                      Repor estoque ·{" "}
+                      {afterSale
+                        .map(
+                          (p) => p.name + " (" + p.stock + " " + p.unit + ")",
+                        )
+                        .join(", ")}
+                    </div>
+                  )}
+                  <h3>Deseja imprimir o cupom?</h3>
+                </div>
                 <div className="actions">
                   <button type="button" onClick={() => window.print()}>
                     <Printer />
-                    Imprimir
+                    Imprimir cupom
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    onClick={() => open("")}
+                  >
+                    Concluir sem imprimir
                   </button>
                   {!entries.some((e) => e.reference === ref.id) && (
                     <button

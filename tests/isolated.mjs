@@ -10,7 +10,13 @@ const db = new PrismaClient({ datasourceUrl: url.href });
 await db.$executeRawUnsafe("CREATE SCHEMA " + schema);
 let server;
 try {
-  for (const m of ["001_init", "002_management", "003_tenants"]) {
+  for (const m of [
+    "001_init",
+    "002_management",
+    "003_tenants",
+    "004_billing",
+    "005_document",
+  ]) {
     for (const sql of readFileSync(
       "prisma/migrations/" + m + "/migration.sql",
       "utf8",

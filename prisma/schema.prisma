@@ -60,12 +60,17 @@ model Entry {
 }
 
 model Shop {
+  document String? @unique
   id      Int    @id @default(autoincrement())
   name    String
   code    String @unique
   secret  String
   seats   Int    @default(5)
   monthly Int    @default(5990)
+  plan String @default("Profissional")
+  due String?
+  grace Int @default(0)
+  blocked Boolean @default(false)
 
   @@map("shops")
 }

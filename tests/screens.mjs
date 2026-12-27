@@ -22,6 +22,9 @@ try {
     });
   await page.goto("http://127.0.0.1:4311");
   await page.getByText("Abrir loja").waitFor();
+  await page
+    .locator("input[name=code]")
+    .fill(process.env.TEST_STORE_CODE || "meucomercio");
   await page.locator("input[name=password]").fill(process.env.STORE_PASSWORD);
   await page.screenshot({ path: "dist/login.png" });
   await page.getByText("Abrir loja").click();
@@ -95,6 +98,6 @@ try {
   assert.deepEqual(errors, []);
   console.log("Login e 12 módulos verificados em 1440 e 390px");
 } finally {
-  await browser.contexts()[0]?.pages()[0]?.unrouteAll({behavior:"wait"})
+  await browser.contexts()[0]?.pages()[0]?.unrouteAll({ behavior: "wait" });
   await browser.close();
 }

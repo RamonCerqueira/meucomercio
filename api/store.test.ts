@@ -12,7 +12,13 @@ test("Venda, estoque, concorrência e caixa", async () => {
   const db = new PrismaClient({ datasourceUrl: url.href });
   await db.$executeRawUnsafe("CREATE SCHEMA " + schema);
   try {
-    for (const migration of ["001_init", "002_management", "003_tenants"])
+    for (const migration of [
+      "001_init",
+      "002_management",
+      "003_tenants",
+      "004_billing",
+      "005_document",
+    ])
       for (const sql of readFileSync(
         `prisma/migrations/${migration}/migration.sql`,
         "utf8",
@@ -187,6 +193,20 @@ test("Venda, estoque, concorrência e caixa", async () => {
       ),
       true,
     );
+    await db.shop.update({ where: { id: 1 }, data: { blocked: true } });
+    await assert.rejects(save(db, sale), /suspenso/);
+    await db.shop.update({
+      where: { id: 1 },
+      data: { blocked: false, due: "2020-01-01" },
+    });
+    await assert.rejects(save(db, sale), /vencida/);
+    await db.shop.update({ where: { id: 1 }, data: { due: null } });
+    await save(db, {
+      kind: "Despesa",
+      label: "Liberado",
+      amount: 1,
+      method: "Pix",
+    });
   } finally {
     await db.$executeRawUnsafe("DROP SCHEMA " + schema + " CASCADE");
     await db.$disconnect();
