@@ -42,6 +42,7 @@ const rows = z.array(
 );
 export async function sync(db: PrismaClient, key: string) {
   const shops = await db.shop.findMany({
+    where: { document: { not: null } },
     select: { id: true, code: true, name: true },
   });
   const users = await db.member.groupBy({
@@ -70,6 +71,7 @@ export async function sync(db: PrismaClient, key: string) {
   if (!response.ok) throw Error("HTTP " + response.status);
   const licenses = rows.parse(await response.json());
   for (const { name, code, setupHash, ...data } of licenses) {
+    if (!data.document) continue;
     if (!shops.some((s) => s.code === code)) {
       if (setupHash)
         await db.shop.create({
@@ -80,7 +82,12 @@ export async function sync(db: PrismaClient, key: string) {
 }
 export function schedule(db: PrismaClient) {
   const key = process.env.PORTAL_SYNC_KEY;
-  if (!key || process.env.TEST_API === "isolated") return;
+  if (
+    !key ||
+    process.env.NODE_ENV !== "production" ||
+    process.env.TEST_API === "isolated"
+  )
+    return;
   async function poll() {
     try {
       await sync(db, key!);

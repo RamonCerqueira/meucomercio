@@ -62,6 +62,41 @@ try {
     await page.getByRole("button", { name: "Cadastrar", exact: true }).click();
     await page.getByText("2 de 5 usuários ativos", { exact: false }).waitFor();
     await page.screenshot({ path: "dist/equipe.png", fullPage: true });
+    await page.waitForLoadState("networkidle");
+    await page.locator("nav div button").nth(2).click();
+    await page.getByRole("button", { name: "Novo produto" }).first().click();
+    for (const [key, value] of Object.entries({
+      name: "Produto de teste",
+      sku: "QA001",
+      cost: "2",
+      price: "5",
+      stock: "2",
+      minimum: "1",
+    })) {
+      await page.locator(".dialog input[name=" + key + "]").fill(value);
+    }
+    await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+    await page.getByText("Produto de teste", { exact: true }).waitFor();
+    await page.locator("nav div button").nth(1).click();
+    await page.locator(".tiles button").first().click();
+    await page.getByText(/Disponível para adicionar: 1/).waitFor();
+    await page.keyboard.press("F4");
+    await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+    await page.getByText("Deseja imprimir o cupom?").waitFor();
+    await page.getByText(/Repor estoque ·/).waitFor();
+    await page.evaluate(() => {
+      window.print = () => {
+        document.body.dataset.printed = "yes";
+      };
+    });
+    await page.getByRole("button", { name: "Imprimir cupom" }).click();
+    assert.equal(
+      await page.locator("body").getAttribute("data-printed"),
+      "yes",
+    );
+    await page.screenshot({ path: "dist/cupom.png" });
+    await page.getByRole("button", { name: "Concluir sem imprimir" }).click();
+    await page.locator(".stock-warning").first().waitFor();
     await page.locator("nav div button").first().click();
   }
   await page.screenshot({ path: "dist/dashboard.png", fullPage: true });

@@ -22,7 +22,6 @@ import {
   publicMember,
   publicShop,
   manage,
-  hash,
   verify,
   password,
 } from "./team";
@@ -102,9 +101,7 @@ class Store {
     const { code, password } = parsed.data;
     const document = code.replace(/[.\/\s-]/g, "").toUpperCase();
     limit("shop:" + document);
-    const shop = await db.shop.findFirst({
-      where: { OR: [{ document }, { code, document: null }] },
-    });
+    const shop = await db.shop.findUnique({ where: { document } });
     const valid = await verify(password, shop?.secret || "");
     if (!shop || !valid) throw new UnauthorizedException();
     allowed(shop);
@@ -229,14 +226,6 @@ class Store {
 @Module({ controllers: [Store] })
 class App {}
 async function main() {
-  const initial = await db.shop.findUnique({ where: { code: "meucomercio" } });
-  if (initial && initial.secret === "") {
-    const secret = await hash(password.parse(process.env.STORE_PASSWORD));
-    await db.shop.updateMany({
-      where: { id: initial.id, secret: "" },
-      data: { secret },
-    });
-  }
   const app = await NestFactory.create(App);
   app.getHttpServer().keepAliveTimeout = 65000;
   await app.listen(Number(process.env.API_PORT || 4312), "127.0.0.1");

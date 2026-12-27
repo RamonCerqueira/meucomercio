@@ -4,7 +4,7 @@ PDV multiempresa, em reais, com Next.js, NestJS e PostgreSQL. Valores monetário
 
 ## Desenvolvimento
 
-Use Node 24 e pnpm. Crie .env a partir de .env.example apenas em ambientes novos. STORE_PASSWORD inicializa a senha da loja meucomercio uma única vez. Alterar o arquivo depois não atualiza a senha do banco. Nunca versionar esse arquivo.
+Use Node 24 e pnpm. Crie .env a partir de .env.example apenas em ambientes novos. Nunca versione esse arquivo. A sincronização do portal usa PORTAL_SYNC_KEY somente em produção.
 
 Para acessar o banco da VPS, deixe aberto um túnel com um usuário SSH autorizado.
 
@@ -23,11 +23,11 @@ Abra http://localhost:3000. O teste usa um schema temporário e requer permissã
 
 ## Lojas e equipe
 
-Abra a loja pelo código e senha compartilhada. Apenas o proprietário deve fazer o primeiro acesso. Cadastre nome e senha pessoal antes de distribuir a senha da loja. A etapa de seleção de usuário expira após cinco minutos. A sessão pessoal dura 12 horas. Sair encerra as duas etapas.
+Abra a loja em https://meucomercio.genioplay.com.br com o CPF ou CNPJ do contratante e a senha da loja. Apenas o proprietário deve fazer o primeiro acesso. Cadastre nome e senha pessoal antes de distribuir a senha da loja. A etapa de seleção de usuário expira após cinco minutos. A sessão pessoal dura 12 horas. Sair encerra as duas etapas.
 
 Em Configurações, o administrador cadastra operadores, redefine senhas, altera o nome da loja e ativa ou desativa acessos. O plano Profissional começa com cinco pessoas ativas incluindo o administrador. O preço de referência é R$ 59,90 mensais por loja, sem cobrança automática. Operadores acessam todo o conteúdo operacional, inclusive finanças e estornos.
 
-Para criar outra loja, use o terminal de administração no servidor com o .env da aplicação. Disponibilize NEW_STORE_PASSWORD apenas no ambiente do processo com uma senha exclusiva. Execute `pnpm exec tsx api/provision.ts codigo-da-loja "Nome da loja"`. O código deve conter de 3 a 40 letras minúsculas, números ou hífens. Apague a variável de ambiente ao concluir. Não há cadastro público.
+Para criar uma loja, acesse https://portal.genioplay.com.br/admin/subscriptions com o perfil Super Admin. Escolha Meu Comércio, clique em Nova loja, defina o plano e depois gere a senha inicial. A senha aparece apenas uma vez. Aguarde a sincronização, normalmente em até um minuto. O estoque e as vendas ficam no banco da loja. Recebimentos das assinaturas são registrados separadamente no portal após confirmação manual do Pix. A data de vencimento inclui o dia indicado. Após a tolerância, o sistema suspende o acesso, inclusive de sessões existentes, na próxima consulta ou operação.
 
 A API define a loja pela sessão e ativa o contexto SQL dentro de cada transação. O usuário PostgreSQL não pode ser superusuário nem ter BYPASSRLS. O teste de integração verifica a política e a reserva concorrente de vagas. Backups precisam ser executados por uma conta de manutenção capaz de ler todas as linhas. Valide por loja em uma restauração isolada.
 
@@ -39,7 +39,7 @@ Em Clientes, informe o limite para venda fiado. O PDV permite combinar fiado com
 
 O período do resumo usa o horário de São Paulo. Lucro bruto desconta o custo dos itens vendidos. O resultado estimado também desconta as despesas lançadas e baixas de contas a pagar. Evite registrar a mesma despesa duas vezes. Abertura registra o fundo inicial antes da primeira venda. O fechamento compara o dinheiro contado com os movimentos em espécie desde o fechamento anterior, incluindo sangrias e suprimentos. Retire o saldo após a conferência.
 
-Com Chrome instalado e web em http://127.0.0.1:4311, execute `node --env-file=.env tests/screens.mjs` para verificar a abertura sem criar usuários. Após compilar a API, `node --env-file=.env tests/isolated.mjs` testa o cadastro inicial e a equipe com um schema temporário e porta 14312. As capturas em dist podem conter dados reais.
+Com o Chrome instalado e a aplicação em http://127.0.0.1:4311, compile a API e execute `node --env-file=.env tests/isolated.mjs` para testar o primeiro acesso e o PDV em um schema temporário. A API de teste usa a porta 14312. As capturas ficam em dist.
 
 ## VPS sem Docker
 

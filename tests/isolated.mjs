@@ -28,11 +28,20 @@ try {
   const env = {
     ...process.env,
     API_PORT: "14312",
+    TEST_STORE_CODE: "12.345.678/0001-95",
     DATABASE_URL: url.href,
     STORE_PASSWORD: randomUUID(),
     TEST_USER_PASSWORD: randomUUID(),
     TEST_API: "isolated",
   };
+  const { hash } = await import("../dist/team.js");
+  await db.shop.update({
+    where: { code: "meucomercio" },
+    data: {
+      secret: await hash(env.STORE_PASSWORD),
+      document: "12345678000195",
+    },
+  });
   server = spawn(process.execPath, ["dist/main.js"], { env, stdio: "inherit" });
   for (let i = 0; i < 60; i++) {
     if (server.exitCode !== null) throw Error("API indisponível");
