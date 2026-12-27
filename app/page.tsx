@@ -43,11 +43,22 @@ import { brand, Shop, Chart, Stats, money } from "./visual";
 import type { Product, Contact, Entry as DbEntry } from "@prisma/client";
 type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
   created: string;
-  items: { id: number; q: number; cost: number; price: number; name: string }[];
+  items: {
+    id: number;
+    q: number;
+    cost: number;
+    price: number;
+    rebate?: number;
+    category?: string;
+    name: string;
+  }[];
   payments: Record<string, number>;
 };
 import { Access, Team, type Gate, type Account } from "./access";
+import { list, enqueue, remove, type Ticket } from "./queue";
 type Data = Account & {
+  syncDelayed?: boolean;
+  shiftState: { strict: boolean; opening: number; start: number };
   products: Product[];
   entries: Entry[];
   contacts: Contact[];
@@ -102,13 +113,30 @@ export default function Home() {
   function dataIdentity() {
     return data?.me?.id ? data.shop.id + "/" + data.me.id : "";
   }
+  const [modal, open] = useState("");
+  const [limit, expand] = useState(60),
+    [card, cardMethod] = useState("");
+  const [paper, paperSize] = useState("80"),
+    [rebates, reducePrice] = useState<Record<number, number>>({}),
+    [extras, more] = useState<number[]>([]);
+  useEffect(() => {
+    if (localStorage.paper === "58") paperSize("58");
+    if ("serviceWorker" in navigator)
+      void navigator.serviceWorker.register("/sw.js");
+  }, []);
+  useEffect(() => {
+    if (!modal) return;
+    const previous = document.activeElement as HTMLElement;
+    const dialog = document.querySelector<HTMLElement>(".dialog");
+    dialog?.focus();
+    return () => previous?.focus();
+  }, [modal]);
   const [data, set] = useState<Data>(),
     [busy, lock] = useState(false),
     [loading, load] = useState(true),
     [error, err] = useState(""),
     [notice, tell] = useState(""),
     [tab, go] = useState(0),
-    [modal, open] = useState(""),
     [item, pick] = useState<Product>(),
     [ref, select] = useState<Entry>(),
     [query, search] = useState(""),
@@ -129,6 +157,55 @@ export default function Home() {
     [fee, tax] = useState(0),
     [person, view] = useState<Contact>(),
     [period, range] = useState(1);
+  const [queue, queued] = useState<Ticket[]>([]),
+    [offline, disconnect] = useState(false);
+  const refreshed = useRef(0);
+  useEffect(() => {
+    const check = () => disconnect(!navigator.onLine);
+    check();
+    window.addEventListener("offline", check);
+    window.addEventListener("online", check);
+    return () => {
+      window.removeEventListener("offline", check);
+      window.removeEventListener("online", check);
+    };
+  }, []);
+  async function reconcile() {
+    if (busy || writing.current) return;
+    writing.current = true;
+    lock(true);
+    let message = "";
+    try {
+      for (const t of await list(dataIdentity())) {
+        const r = await fetch("/api/store", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-identity": t.owner,
+            "Idempotency-Key": t.key,
+            "x-opening": String(t.opening),
+          },
+          body: t.encoded,
+        });
+        if (!r.ok) {
+          message =
+            "Pendência " +
+            t.key.slice(0, 8) +
+            " · " +
+            ((await r.json()).message || "Confira a sessão e o estoque.");
+          break;
+        }
+        await remove(t.key);
+      }
+    } catch {
+      message = "Conexão interrompida. Tente sincronizar novamente.";
+    } finally {
+      writing.current = false;
+      lock(false);
+    }
+    await run();
+    if (message) err(message);
+  }
   async function run(body?: unknown, path = "store") {
     if (busy || writing.current) return;
     writing.current = !!body;
@@ -147,6 +224,41 @@ export default function Home() {
           if (pendingOperation.current?.payload !== payload)
             pendingOperation.current = { payload, key: crypto.randomUUID() };
           headers["Idempotency-Key"] = pendingOperation.current.key;
+          if (data && !navigator.onLine) {
+            if (
+              modal !== "Venda" ||
+              method !== "Dinheiro" ||
+              second ||
+              discount ||
+              Object.values(rebates).some(Boolean) ||
+              Date.now() - refreshed.current > 3600000 ||
+              (strict && !opening)
+            )
+              throw Error(
+                "Sem conexão. Só é possível guardar vendas em dinheiro sem desconto até uma hora após atualizar o caixa.",
+              );
+            const t = {
+              owner: dataIdentity(),
+              encoded,
+              key: pendingOperation.current.key,
+              when: Date.now(),
+              amount: total,
+              opening,
+            };
+            await enqueue(t);
+            queued(await list(t.owner));
+            pendingOperation.current = undefined;
+            change({});
+            open("");
+            tell(
+              "Venda pendente " +
+                t.key.slice(0, 8) +
+                " · sincronize antes de fechar o caixa.",
+            );
+            return;
+          }
+          if (queue.some((t) => t.owner === dataIdentity()))
+            throw Error("Sincronize as vendas pendentes antes de continuar.");
         }
         const r = await fetch("/api/" + path, {
           method: "POST",
@@ -197,9 +309,10 @@ export default function Home() {
           }
         }
       }
+      const after = String(data?.entries[0]?.id || 0);
       const r = await fetch("/api/store", {
         cache: "no-store",
-        headers: { "x-identity": dataIdentity() },
+        headers: { "x-identity": dataIdentity(), "x-after": after },
       });
       if (r.status === 401 || r.status === 403) {
         if (r.status === 403) err((await r.json()).message);
@@ -217,11 +330,33 @@ export default function Home() {
       }
       if (!r.ok)
         throw Error("Não foi possível atualizar. Recarregue a página.");
-      const fresh: Data = await r.json();
+      const fresh: Data & { before?: number } = await r.json();
+      while (fresh.before) {
+        const next = await fetch("/api/store", {
+          cache: "no-store",
+          headers: {
+            "x-identity": fresh.shop.id + "/" + fresh.me.id,
+            "x-before": String(fresh.before),
+            "x-after": after,
+          },
+        });
+        if (!next.ok) throw Error("Histórico incompleto. Atualize a loja.");
+        const batch = await next.json();
+        fresh.entries.push(...batch.entries);
+        fresh.before = batch.before;
+      }
+      if (
+        !fresh.me.posOnly &&
+        data &&
+        dataIdentity() === fresh.shop.id + "/" + fresh.me.id
+      )
+        fresh.entries = fresh.entries.concat(data.entries);
       if (fresh.me.posOnly) {
         go(1);
         if (method === "Fiado") pay("Pix");
       }
+      refreshed.current = Date.now();
+      queued(await list(fresh.shop.id + "/" + fresh.me.id).catch(() => []));
       set(fresh);
     } catch (e) {
       err(
@@ -238,6 +373,7 @@ export default function Home() {
     }
   }
   function nav(i: number) {
+    expand(60);
     if (data?.me.posOnly && i !== 1) return;
     go(i);
     toggle(false);
@@ -255,6 +391,8 @@ export default function Home() {
     err("");
     tell("");
     cut(0);
+    reducePrice({});
+    more([]);
     split("");
     divide(0);
     give(0);
@@ -309,8 +447,19 @@ export default function Home() {
         discount,
         second: second || undefined,
         partial: second ? partial : 0,
-        items: lines.map((p) => ({ id: p.id, q: cart[p.id], price: p.price })),
+        items: lines.map((p) => ({
+          id: p.id,
+          q: cart[p.id],
+          price: p.price,
+          rebate: rebates[p.id] || 0,
+        })),
       });
+    if (modal === "Compra")
+      f.extra = extras.map((k) => ({
+        id: Number(f["product" + k]),
+        cost: cents(f["cost" + k]),
+        q: Number(f["qty" + k]),
+      }));
     if (modal === "Compra")
       f.label =
         contacts.find((c) => c.id === f.contact)?.name ||
@@ -328,7 +477,18 @@ export default function Home() {
         loading={loading}
       />
     );
-  const { products, entries, contacts } = data;
+  const { entries, contacts } = data;
+  const unsent = queue.filter((t) => t.owner === dataIdentity());
+  const reserved = new Map<number, number>();
+  for (const t of unsent)
+    for (const i of JSON.parse(t.encoded).items)
+      reserved.set(i.id, (reserved.get(i.id) || 0) + i.q);
+  const products = unsent.length
+    ? data.products.map((p) => ({
+        ...p,
+        stock: Math.max(0, p.stock - (reserved.get(p.id) || 0)),
+      }))
+    : data.products;
   const restricted = data.me.posOnly;
   const shop = data.shop.name;
   const clients = contacts.filter((c) => c.kind === "Cliente"),
@@ -344,7 +504,8 @@ export default function Home() {
       : [];
   const lines = products.filter((p) => cart[p.id]);
   const subtotal = lines.reduce((n, p) => n + cart[p.id] * p.price, 0);
-  const total = subtotal - discount;
+  const total =
+    subtotal - discount - lines.reduce((n, p) => n + (rebates[p.id] || 0), 0);
   const visible = products.filter(
     (p) =>
       [p.name, p.sku, p.barcode, p.category]
@@ -356,10 +517,16 @@ export default function Home() {
         (filter === "Reposição" && low.includes(p)) ||
         filter === p.category),
   );
-  const close = entries.find((e) => e.kind === "Fechamento");
-  const shift = entries.filter((e) => e.id > (close?.id || 0)),
+  const { strict, opening, start: shiftStart } = data.shiftState;
+  const current = entries.filter(
+    (e) => e.id > shiftStart && (!strict || e.operator === data.me.id),
+  );
+  const close = current.find((e) => e.kind === "Fechamento");
+  const shift = current.filter((e) => e.id > (close?.id || 0)),
     cash = paid(shift, "Dinheiro");
-  const sales = entries.filter((e) => ["Venda", "Estorno"].includes(e.kind));
+  const sales = entries.filter((e) =>
+    ["Venda", "Estorno", "Devolução"].includes(e.kind),
+  );
   const between = (a: Entry[], l: string, r: string) =>
     a.filter((e) => {
       const d = day(new Date(e.created));
@@ -371,7 +538,10 @@ export default function Home() {
   const count = (a: Entry[]) => a.filter((e) => e.kind === "Venda").length;
   const expenses = -sum(
     rows.filter(
-      (e) => e.kind === "Despesa" || (e.kind === "Baixa" && e.amount < 0),
+      (e) =>
+        e.kind === "Despesa" ||
+        e.kind === "Conciliação" ||
+        (e.kind === "Baixa" && e.amount < 0),
     ),
   );
   const balance = (e: Entry) =>
@@ -391,16 +561,39 @@ export default function Home() {
       .reduce((n, e) => n + balance(e), 0);
   const soon = bills.filter((e) => e.due <= ago(-7));
   const costStock = products.reduce((n, p) => n + p.cost * p.stock, 0);
+  const totals = new Map<number, { units: number; revenue: number }>();
+  const categories = new Map<string, number>();
+  const catalog = new Map(products.map((p) => [p.id, p]));
+  for (const e of sold) {
+    const sign = e.kind === "Venda" ? 1 : -1;
+    const weight = e.items.reduce(
+      (s, i) => s + i.price * i.q - (i.rebate || 0),
+      0,
+    );
+    let gross = 0,
+      allocated = 0;
+    for (const i of e.items) {
+      gross += i.price * i.q - (i.rebate || 0);
+      const through = weight ? Math.round((gross / weight) * e.amount) : 0;
+      const net = through - allocated;
+      allocated = through;
+      const stat = totals.get(i.id) || { units: 0, revenue: 0 };
+      stat.units += sign * i.q;
+      stat.revenue += net;
+      totals.set(i.id, stat);
+      const group =
+        i.category || catalog.get(i.id)?.category || "Sem categoria";
+      categories.set(
+        group,
+        (categories.get(group) || 0) + net - sign * i.cost * i.q,
+      );
+    }
+  }
   const rank = products
     .map((p) => ({
       ...p,
-      sold: sold.reduce(
-        (n, e) =>
-          n +
-          (e.kind === "Venda" ? 1 : -1) *
-            (e.items.find((x) => x.id === p.id)?.q || 0),
-        0,
-      ),
+      sold: totals.get(p.id)?.units || 0,
+      revenue: totals.get(p.id)?.revenue || 0,
     }))
     .sort((a, b) => b.sold - a.sold);
   function qty(p: Product, d: number) {
@@ -500,8 +693,13 @@ export default function Home() {
     return (
       <section>
         <h3>{title}</h3>
+        {list.length > limit && (
+          <button className="ghost" onClick={() => expand(limit + 60)}>
+            Mostrar mais · {limit} de {list.length}
+          </button>
+        )}
         {!list.length && <p>Nenhum registro neste período.</p>}
-        {list.map((e) => (
+        {list.slice(0, limit).map((e) => (
           <article key={e.id}>
             <i>
               <ReceiptText />
@@ -711,7 +909,11 @@ export default function Home() {
             </div>
           );
         })}
-        <button className="exit" disabled={busy} onClick={() => run({}, "logout")}>
+        <button
+          className="exit"
+          disabled={busy}
+          onClick={() => run({}, "logout")}
+        >
           <LogOut />
           Sair da loja
         </button>
@@ -752,6 +954,42 @@ export default function Home() {
           </button>
         </header>
         <main>
+          {data.syncDelayed && (
+            <p role="alert">
+              A sincronização com o portal está atrasada. Confira a conexão
+              antes de alterar a assinatura.
+            </p>
+          )}
+          {offline && (
+            <p role="alert">
+              Sem conexão · mantenha o aplicativo aberto. Apenas vendas em
+              dinheiro sem desconto serão guardadas neste dispositivo.
+            </p>
+          )}
+          {!!unsent.length && (
+            <section>
+              <h3>{unsent.length} vendas aguardando confirmação</h3>
+              {unsent.map((t) => (
+                <article key={t.key}>
+                  {t.key.slice(0, 8)} ·{" "}
+                  {new Date(t.when).toLocaleString("pt-BR")} · {money(t.amount)}
+                </article>
+              ))}
+              <button disabled={busy || offline} onClick={reconcile}>
+                Sincronizar vendas
+              </button>
+            </section>
+          )}
+          {strict && tab === 1 && (
+            <section className="row">
+              <strong>
+                {opening ? "Caixa aberto" : "Caixa fechado"} · {data.me.name}
+              </strong>
+              <button onClick={() => show(opening ? "Fechamento" : "Abertura")}>
+                {opening ? "Fechar caixa" : "Abrir caixa"}
+              </button>
+            </section>
+          )}
           <div className="row heading">
             <div>
               <h1>
@@ -943,6 +1181,11 @@ export default function Home() {
                     </button>
                   ))}
                 </div>
+                {visible.length > limit && (
+                  <button className="ghost" onClick={() => expand(limit + 60)}>
+                    Mostrar mais · {limit} de {visible.length} produtos
+                  </button>
+                )}
                 {!visible.length ? (
                   <section className="empty">
                     <Box />
@@ -973,7 +1216,7 @@ export default function Home() {
                   </section>
                 ) : tab === 1 ? (
                   <div className="tiles">
-                    {visible.map((p, i) => (
+                    {visible.slice(0, limit).map((p, i) => (
                       <button
                         key={p.id}
                         disabled={p.stock <= (cart[p.id] || 0)}
@@ -1001,7 +1244,7 @@ export default function Home() {
                   </div>
                 ) : (
                   <section>
-                    {visible.map((p) => (
+                    {visible.slice(0, limit).map((p) => (
                       <article key={p.id}>
                         <div className="grow">
                           <b>{p.name}</b>
@@ -1137,7 +1380,11 @@ export default function Home() {
                   )}
                 </div>
               </section>
-              {ring(shift.filter((e) => ["Venda", "Estorno"].includes(e.kind)))}
+              {ring(
+                shift.filter((e) =>
+                  ["Venda", "Estorno", "Devolução"].includes(e.kind),
+                ),
+              )}
               {history(shift, "Expediente atual")}
               {history(
                 entries.filter((e) => e.kind === "Fechamento"),
@@ -1180,6 +1427,58 @@ export default function Home() {
                     </div>
                   </section>
                   {pending(bills)}
+                  <section>
+                    <h3>Conciliação de cartões</h3>
+                    <p>
+                      Confira as vendas do período com o extrato. A diferença
+                      entre o bruto e o líquido entra como taxa na data da
+                      conferência.
+                    </p>
+                    {sold
+                      .filter(
+                        (e) =>
+                          e.kind === "Venda" &&
+                          (e.payments.Crédito || e.payments.Débito),
+                      )
+                      .slice(0, limit)
+                      .map((e) =>
+                        ["Crédito", "Débito"].map((m) => {
+                          const children = entries.filter(
+                            (x) => x.reference === e.id,
+                          );
+                          const gross =
+                            e.payments[m] +
+                            children
+                              .filter((x) => x.kind === "Devolução")
+                              .reduce((n, x) => n + (x.payments[m] || 0), 0);
+                          if (
+                            !gross ||
+                            children.some((x) => x.kind === "Estorno")
+                          )
+                            return null;
+                          const settled = children.find(
+                            (x) => x.kind === "Conciliação" && x.method === m,
+                          );
+                          return (
+                            <article key={e.id + m}>
+                              #{e.id} · {m} · {money(gross)}
+                              {settled ? (
+                                <b>Taxa {money(-settled.amount)}</b>
+                              ) : (
+                                <button
+                                  onClick={() => {
+                                    cardMethod(m);
+                                    show("Conciliação", undefined, e);
+                                  }}
+                                >
+                                  Conferir
+                                </button>
+                              )}
+                            </article>
+                          );
+                        }),
+                      )}
+                  </section>
                   {history(
                     rows.filter((e) => Object.keys(e.payments).length > 0),
                   )}
@@ -1188,6 +1487,49 @@ export default function Home() {
                 <>
                   <div className="duo">
                     {ring(sold)}
+                    <section>
+                      <h3>Lucro bruto por categoria</h3>
+                      {Array.from(categories, ([group, profit]) => (
+                        <article key={group}>
+                          {group}
+                          <b>{money(profit)}</b>
+                        </article>
+                      ))}
+                    </section>
+                    <section>
+                      <h3>Curva ABC por receita líquida</h3>
+                      <p>
+                        A até 80% · B até 95% · C restante. Giro aproximado em
+                        unidades vendidas por estoque atual.
+                      </p>
+                      {(() => {
+                        const list = rank
+                          .filter((p) => p.revenue > 0)
+                          .sort((a, b) => b.revenue - a.revenue);
+                        const all = list.reduce((n, p) => n + p.revenue, 0);
+                        let acc = 0;
+                        return list.slice(0, 50).map((p) => {
+                          const share = acc / all;
+                          acc += p.revenue;
+                          return (
+                            <article key={p.id}>
+                              <span>
+                                {share < 0.8 ? "A" : share < 0.95 ? "B" : "C"} ·{" "}
+                                {p.name}
+                                <small>
+                                  {" "}
+                                  ·{" "}
+                                  {p.stock
+                                    ? (p.sold / p.stock).toFixed(2) + "×"
+                                    : "sem estoque"}
+                                </small>
+                              </span>
+                              <b>{money(p.revenue)}</b>
+                            </article>
+                          );
+                        });
+                      })()}
+                    </section>
                     <section>
                       <h3>Ticket médio</h3>
                       <strong>{money(sum(sold) / (count(sold) || 1))}</strong>
@@ -1304,6 +1646,25 @@ export default function Home() {
           {tab === 11 && (
             <>
               <Team data={data} busy={busy} run={run} />
+              {data.me.admin && (
+                <section>
+                  <h3>Controle de caixa</h3>
+                  <p>
+                    {strict
+                      ? "Cada operador abre e confere seu caixa."
+                      : "A equipe compartilha o caixa."}{" "}
+                    Feche os caixas antes de alterar.
+                  </p>
+                  <button
+                    disabled={busy}
+                    onClick={() => run({ kind: "Turnos", enabled: !strict })}
+                  >
+                    {strict
+                      ? "Compartilhar caixa"
+                      : "Exigir turno por operador"}
+                  </button>
+                </section>
+              )}
               <section>
                 <button onClick={mode}>
                   Usar tema {dark ? "claro" : "escuro"}
@@ -1322,7 +1683,35 @@ export default function Home() {
       </div>
       {modal && (
         <div className="overlay">
-          <form className="dialog" onSubmit={submit}>
+          <form
+            role="dialog"
+            tabIndex={-1}
+            aria-modal="true"
+            aria-label={modal}
+            data-paper={modal === "Comprovante" ? paper : undefined}
+            onKeyDown={(e) => {
+              if (e.key !== "Tab") return;
+              const nodes = Array.from(
+                e.currentTarget.querySelectorAll<HTMLElement>(
+                  "button:enabled,input:enabled,select:enabled,textarea:enabled",
+                ),
+              ).filter((n) => n.offsetWidth);
+              const first = nodes[0],
+                last = nodes.at(-1);
+              if (
+                e.shiftKey &&
+                (e.target === first || e.target === e.currentTarget)
+              ) {
+                e.preventDefault();
+                last?.focus();
+              } else if (!e.shiftKey && e.target === last) {
+                e.preventDefault();
+                first?.focus();
+              }
+            }}
+            className="dialog"
+            onSubmit={submit}
+          >
             <div className="row">
               <h2>{modal === "Cadastro" ? "Novo produto" : modal}</h2>
               <button
@@ -1422,6 +1811,29 @@ export default function Home() {
                 <p>
                   {lines.length} itens · {money(subtotal)}
                 </p>
+                {!restricted && (
+                  <details>
+                    <summary>Desconto por item</summary>
+                    {lines.map((p) => (
+                      <label key={p.id}>
+                        {p.name} · {money(cart[p.id] * p.price)}
+                        <input
+                          type="number"
+                          step=".01"
+                          min="0"
+                          max={(cart[p.id] * p.price - 1) / 100}
+                          defaultValue="0"
+                          onChange={(e) =>
+                            reducePrice({
+                              ...rebates,
+                              [p.id]: cents(e.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                    ))}
+                  </details>
+                )}
                 {!restricted && (
                   <label>
                     Desconto (R$)
@@ -1550,6 +1962,60 @@ export default function Home() {
                       "number",
                     )}
                     {payment}
+                    {extras.map((k) => (
+                      <fieldset key={k}>
+                        <legend>Outro produto</legend>
+                        <select
+                          aria-label="Produto"
+                          required
+                          name={"product" + k}
+                        >
+                          <option value="">Selecione</option>
+                          {products
+                            .filter((p) => p.id !== item?.id)
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                        </select>
+                        <label>
+                          Custo unitário (R$)
+                          <input
+                            required
+                            type="number"
+                            step=".01"
+                            min="0"
+                            name={"cost" + k}
+                          />
+                        </label>
+                        <label>
+                          Quantidade
+                          <input
+                            required
+                            type="number"
+                            min="1"
+                            name={"qty" + k}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="ghost"
+                          onClick={() => more(extras.filter((x) => x !== k))}
+                        >
+                          Remover
+                        </button>
+                      </fieldset>
+                    ))}
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() =>
+                        more([...extras, (extras.at(-1) || 0) + 1])
+                      }
+                    >
+                      Adicionar outro produto
+                    </button>
                   </>
                 ) : (
                   field("label", "Motivo")
@@ -1585,10 +2051,20 @@ export default function Home() {
             {modal === "Fechamento" && (
               <>
                 <p>
-                  Esperado {money(cash)} em dinheiro. O próximo expediente
-                  começa zerado.
+                  {!restricted && <>Esperado {money(cash)} em dinheiro. </>}O
+                  próximo expediente começa zerado.
                 </p>
                 {field("amount", "Dinheiro contado (R$)", undefined, "number")}
+              </>
+            )}
+            {modal === "Conciliação" && ref && (
+              <>
+                <p>
+                  Venda #{ref.id} · {card}
+                </p>
+                <input type="hidden" name="method" value={card} />
+                {field("amount", "Líquido recebido (R$)", undefined, "number")}
+                {field("label", "Referência do extrato")}
               </>
             )}
             {modal === "Baixa" && ref && (
@@ -1601,6 +2077,27 @@ export default function Home() {
                   "number",
                 )}
                 {payment}
+              </>
+            )}
+            {modal === "Devolução" && ref && (
+              <>
+                <label>
+                  Item da venda #{ref.id}
+                  <select name="id" required>
+                    {ref.items.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name} · vendido {i.q}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {field("q", "Quantidade devolvida", 1, "number")}
+                {field("label", "Motivo")}
+                <p>
+                  Retorna ao estoque e registra o reembolso proporcional no meio
+                  de pagamento original. Faça o reembolso ao cliente
+                  separadamente.
+                </p>
               </>
             )}
             {modal === "Estorno" && ref && (
@@ -1621,6 +2118,9 @@ export default function Home() {
                   <article key={i.id}>
                     {i.q} × {i.name} · {money(i.price)} cada
                     <b>{money(i.q * i.price)}</b>
+                    {!!i.rebate && (
+                      <small>Desconto do item {money(i.rebate)}</small>
+                    )}
                   </article>
                 ))}
                 <p>Desconto {money(ref.discount)}</p>
@@ -1644,7 +2144,34 @@ export default function Home() {
                         .join(", ")}
                     </div>
                   )}
+                  {!restricted &&
+                    ref.method !== "Fiado" &&
+                    Object.keys(ref.payments).length === 1 &&
+                    !entries.some(
+                      (e) => e.reference === ref.id && e.kind === "Estorno",
+                    ) && (
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => show("Devolução", undefined, ref)}
+                      >
+                        Devolver item
+                      </button>
+                    )}
                   <h3>Deseja imprimir o cupom?</h3>
+                  <label>
+                    Papel térmico
+                    <select
+                      value={paper}
+                      onChange={(e) => {
+                        paperSize(e.target.value);
+                        localStorage.paper = e.target.value;
+                      }}
+                    >
+                      <option value="80">80 mm</option>
+                      <option value="58">58 mm</option>
+                    </select>
+                  </label>
                 </div>
                 <div className="actions">
                   <button type="button" onClick={() => window.print()}>

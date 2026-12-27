@@ -232,6 +232,48 @@ test("Venda, estoque, concorrência e caixa", async () => {
     });
     await assert.rejects(save(db, sale), /vencida/);
     await db.shop.update({ where: { id: 1 }, data: { due: null } });
+    await save(db, { kind: "Fechamento", amount: 0 });
+    await save(db, { kind: "Turnos", enabled: true });
+    await assert.rejects(save(db, sale), /Abra/);
+    await save(db, { kind: "Abertura", amount: 100, label: "Troco" });
+    await save(db, {
+      kind: "Compra",
+      id: 1,
+      q: 2,
+      cost: 200,
+      extra: [{ id: 2, q: 1, cost: 200 }],
+      label: "Lote",
+      method: "Pix",
+    });
+    const ticket = await save(db, {
+      ...sale,
+      discount: 1,
+      items: [{ ...sale.items[0], rebate: 10 }],
+    });
+    assert.equal(ticket.amount, 689);
+    const back = {
+      kind: "Devolução",
+      reference: ticket.id,
+      id: 1,
+      q: 1,
+      label: "Troca",
+    };
+    const a = await save(db, back),
+      b = await save(db, back);
+    assert.equal(a.amount + b.amount, -689);
+    assert.equal(a.margin + b.margin, -ticket.margin);
+    const debit = await save(db, { ...sale, method: "Débito" });
+    const settle = {
+      kind: "Conciliação",
+      reference: debit.id,
+      method: "Débito",
+      amount: 680,
+      label: "Lote",
+    };
+    assert.equal((await save(db, settle)).amount, -20);
+    await assert.rejects(save(db, settle), /conciliado/);
+    await assert.rejects(save(db, back), /saldo/);
+    await assert.rejects(save(db, { kind: "Estorno", reference: ticket.id }));
     await save(db, {
       kind: "Despesa",
       label: "Liberado",

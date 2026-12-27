@@ -1,6 +1,12 @@
 import { PrismaClient } from "@prisma/client";
 import { ForbiddenException } from "@nestjs/common";
 import { z } from "zod";
+import { createHash } from "node:crypto";
+let lastSync = 0;
+export const syncHealthy = () =>
+  process.env.NODE_ENV !== "production" ||
+  process.env.TEST_API === "isolated" ||
+  Date.now() - lastSync < 300000;
 type License = { blocked: boolean; due: string | null; grace: number };
 export function allowed(
   shop: License,
@@ -40,10 +46,14 @@ const rows = z.array(
     blocked: z.boolean(),
   }),
 );
-export async function sync(db: PrismaClient, key: string) {
+export async function sync(
+  db: PrismaClient,
+  key: string,
+  revoke: (id: number) => void = () => {},
+) {
   const shops = await db.shop.findMany({
     where: { document: { not: null } },
-    select: { id: true, code: true, name: true },
+    select: { id: true, code: true, name: true, secret: true },
   });
   const users = await db.member.groupBy({
     by: ["shop"],
@@ -52,6 +62,7 @@ export async function sync(db: PrismaClient, key: string) {
   });
   const stores = shops.map((s) => ({
     code: s.code,
+    applied: createHash("sha256").update(s.secret).digest("hex"),
     name: s.name,
     users: users.find((x) => x.shop === s.id)?._count || 0,
   }));
@@ -77,10 +88,18 @@ export async function sync(db: PrismaClient, key: string) {
         await db.shop.create({
           data: { ...data, code, name, secret: setupHash },
         });
-    } else await db.shop.update({ where: { code }, data });
+    } else {
+      const existing = shops.find((s) => s.code === code)!;
+      const reset = setupHash && setupHash !== existing.secret;
+      await db.shop.update({
+        where: { code },
+        data: { ...data, ...(reset ? { secret: setupHash } : {}) },
+      });
+      if (reset || data.blocked) revoke(existing.id);
+    }
   }
 }
-export function schedule(db: PrismaClient) {
+export function schedule(db: PrismaClient, revoke: (id: number) => void) {
   const key = process.env.PORTAL_SYNC_KEY;
   if (
     !key ||
@@ -90,7 +109,10 @@ export function schedule(db: PrismaClient) {
     return;
   async function poll() {
     try {
-      await sync(db, key!);
+      await sync(db, key!, revoke);
+      if (lastSync && !syncHealthy())
+        console.info("Sincronização restabelecida");
+      lastSync = Date.now();
     } catch {
       console.warn("Sincronização indisponível. Mantendo última licença.");
     }

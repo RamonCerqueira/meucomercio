@@ -33,12 +33,23 @@ const action = z.discriminatedUnion("kind", [
     second: method.optional(),
     partial: num.default(0),
     items: z
-      .array(z.object({ id: positive, q: positive, price: positive }))
+      .array(
+        z.object({
+          id: positive,
+          q: positive,
+          price: positive,
+          rebate: num.default(0),
+        }),
+      )
       .min(1)
       .max(200),
   }),
   z.object({
     kind: z.literal("Compra"),
+    extra: z
+      .array(z.object({ id: positive, q: positive, cost: num }))
+      .max(199)
+      .default([]),
     cost: num.optional(),
     contact: positive.optional(),
     method,
@@ -76,17 +87,55 @@ const action = z.discriminatedUnion("kind", [
     amount: positive,
     method,
   }),
+  z.object({
+    kind: z.literal("Devolução"),
+    reference: positive,
+    id: positive,
+    q: positive,
+    label: str,
+  }),
   z.object({ kind: z.literal("Estorno"), reference: positive }),
   z.object({ kind: z.literal("Inventário"), id: positive, q: num, label: str }),
   z.object({ kind: z.literal("Fechamento"), amount: num }),
+  z.object({
+    kind: z.literal("Conciliação"),
+    reference: positive,
+    amount: num,
+    method: z.enum(["Crédito", "Débito"]),
+    label: str,
+  }),
+  z.object({ kind: z.literal("Turnos"), enabled: z.boolean() }),
 ]);
 export class Invalid extends Error {}
 import { scope, member, Identity } from "./team";
+import type { Prisma } from "@prisma/client";
+export async function shiftInfo(tx: Prisma.TransactionClient, user: number) {
+  const setting = await tx.entry.findFirst({
+    where: { kind: "Turnos" },
+    orderBy: { id: "desc" },
+    select: { label: true, id: true },
+  });
+  const strict = setting?.label === "Por operador";
+  const start = setting?.id || 0;
+  const last = strict
+    ? await tx.entry.findFirst({
+        where: {
+          operator: user,
+          id: { gt: start },
+          kind: { in: ["Abertura", "Fechamento"] },
+        },
+        orderBy: { id: "desc" },
+        select: { kind: true, id: true },
+      })
+    : null;
+  return { strict, start, opening: last?.kind === "Abertura" ? last.id : 0 };
+}
 export function save(
   db: PrismaClient,
   body: unknown,
   identity: Identity,
   requestId?: string,
+  expectedOpening?: number,
 ) {
   const a = action.parse(body);
   const requestHash = requestId
@@ -97,9 +146,16 @@ export function save(
       await scope(tx, identity.shop);
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(4312,${identity.shop}::int)`;
       const actor = await member(tx, identity);
+      const shiftState = await shiftInfo(tx, actor.id);
+      const { strict, opening, start } = shiftState;
       if (
         actor.posOnly &&
-        (a.kind !== "Venda" || a.method === "Fiado" || a.contact || a.discount)
+        !(strict && ["Abertura", "Fechamento"].includes(a.kind)) &&
+        (a.kind !== "Venda" ||
+          a.method === "Fiado" ||
+          a.contact ||
+          a.discount ||
+          a.items.some((i) => i.rebate))
       )
         throw new ForbiddenException(
           "Perfil restrito a vendas à vista sem desconto.",
@@ -118,6 +174,24 @@ export function save(
         }
       }
       const kind = a.kind;
+      if (expectedOpening !== undefined && expectedOpening !== opening)
+        throw new Invalid("Turno alterado. Confira a venda com o responsável.");
+      if (
+        strict &&
+        !opening &&
+        [
+          "Venda",
+          "Sangria",
+          "Suprimento",
+          "Fechamento",
+          "Estorno",
+          "Devolução",
+          "Baixa",
+          "Despesa",
+          "Compra",
+        ].includes(kind)
+      )
+        throw new Invalid("Abra seu caixa antes de movimentar valores.");
       let payments: Record<string, number> = {},
         contact = "contact" in a ? a.contact : undefined,
         reference = "reference" in a ? a.reference : undefined,
@@ -133,8 +207,44 @@ export function save(
         q: number;
         price: number;
         cost: number;
+        rebate?: number;
+        category?: string;
       }[] = [];
-      if (a.kind === "Cadastro" || a.kind === "Edição") {
+      if (a.kind === "Turnos") {
+        if (!actor.admin) throw new ForbiddenException();
+        const movements = await tx.entry.findMany({
+          where: {
+            id: { gt: start },
+            kind: {
+              in: [
+                "Abertura",
+                "Venda",
+                "Fechamento",
+                "Suprimento",
+                "Sangria",
+                "Despesa",
+                "Compra",
+                "Baixa",
+                "Estorno",
+                "Devolução",
+              ],
+            },
+          },
+          select: { kind: true, operator: true },
+          orderBy: { id: "asc" },
+        });
+        const active = new Set();
+        for (const m of movements) {
+          const key = strict ? m.operator : 0;
+          if (m.kind === "Fechamento") active.delete(key);
+          else active.add(key);
+        }
+        if (active.size)
+          throw new Invalid(
+            "Feche todos os caixas antes de mudar o controle de turnos.",
+          );
+        label = a.enabled ? "Por operador" : "Compartilhado";
+      } else if (a.kind === "Cadastro" || a.kind === "Edição") {
         const codes = [a.sku, a.barcode].filter(Boolean);
         if (
           await tx.product.findFirst({
@@ -153,7 +263,11 @@ export function save(
       } else if (a.kind === "A pagar" || a.kind === "A receber") {
         label = a.label;
         amount = a.amount;
-      } else if (a.kind === "Baixa" || a.kind === "Estorno") {
+      } else if (
+        a.kind === "Baixa" ||
+        a.kind === "Devolução" ||
+        a.kind === "Estorno"
+      ) {
         const base = await tx.entry.findUnique({ where: { id: a.reference } });
         if (!base) throw new Invalid("Registro inexistente.");
         const children = await tx.entry.findMany({
@@ -163,7 +277,44 @@ export function save(
           throw new Invalid("Venda já estornada.");
         contact = base.contact ?? undefined;
         label = "#" + base.id + " • " + base.label;
-        if (a.kind === "Estorno") {
+        if (a.kind === "Devolução") {
+          if (
+            base.kind !== "Venda" ||
+            base.method === "Fiado" ||
+            Object.keys(base.payments as object).length !== 1
+          )
+            throw new Invalid(
+              "Devolução parcial exige pagamento único à vista.",
+            );
+          const lines = base.items as unknown as typeof items;
+          const row = lines.find((i) => i.id === a.id);
+          const returned = children
+            .flatMap((x) => x.items as unknown as typeof items)
+            .filter((i) => i.id === a.id)
+            .reduce((n, i) => n + i.q, 0);
+          if (!row || returned + a.q > row.q)
+            throw new Invalid("Quantidade superior ao saldo da venda.");
+          const value = (i: typeof row) => i.price * i.q - (i.rebate || 0);
+          const total = lines.reduce((n, i) => n + value(i), 0);
+          const before = lines
+            .slice(0, lines.indexOf(row))
+            .reduce((n, i) => n + value(i), 0);
+          const allocated = (n: number) =>
+            Number((BigInt(n) * BigInt(base.amount)) / BigInt(total));
+          const net = allocated(before + value(row)) - allocated(before);
+          const part = (n: number) =>
+            Number((BigInt(net) * BigInt(n)) / BigInt(row.q));
+          amount = part(returned) - part(returned + a.q);
+          margin = amount + row.cost * a.q;
+          payment = base.method;
+          label =
+            "#" + base.id + " • " + a.q + " × " + row.name + " • " + a.label;
+          items.push({ ...row, q: a.q, rebate: row.price * a.q + amount });
+          await tx.product.update({
+            where: { id: row.id },
+            data: { stock: { increment: a.q } },
+          });
+        } else if (a.kind === "Estorno") {
           if (base.kind !== "Venda" || children.length)
             throw new Invalid("Só é possível estornar vendas sem baixas.");
           for (const row of base.items as unknown as typeof items) {
@@ -203,7 +354,11 @@ export function save(
       ) {
         if (a.kind === "Abertura") {
           const last = await tx.entry.findFirst({
-            where: { kind: { in: ["Abertura", "Fechamento", "Venda"] } },
+            where: {
+              operator: strict ? actor.id : undefined,
+              id: { gt: start },
+              kind: { in: ["Abertura", "Fechamento", "Venda"] },
+            },
             orderBy: { id: "desc" },
           });
           if (last && last.kind !== "Fechamento")
@@ -220,22 +375,55 @@ export function save(
         const { id, kind, ...data } = a;
         await tx.product.update({ where: { id }, data });
         label = data.name;
+      } else if (a.kind === "Conciliação") {
+        const base = await tx.entry.findFirst({
+          where: { id: a.reference, kind: "Venda" },
+        });
+        const gross = (base?.payments as Record<string, number> | undefined)?.[
+          a.method
+        ];
+        const children = await tx.entry.findMany({
+          where: { reference: a.reference },
+        });
+        if (
+          !gross ||
+          children.some(
+            (c) =>
+              c.kind === "Estorno" ||
+              (c.kind === "Conciliação" && c.method === a.method),
+          )
+        )
+          throw new Invalid("Pagamento inválido ou já conciliado.");
+        const net =
+          gross +
+          children
+            .filter((c) => c.kind === "Devolução" && c.method === a.method)
+            .reduce((n, c) => n + c.amount, 0);
+        if (net <= 0 || a.amount > net)
+          throw new Invalid("Confira o valor recebido.");
+        amount = a.amount - net;
+        payment = a.method;
+        label =
+          "#" +
+          a.reference +
+          " • " +
+          a.label +
+          " • Líquido R$ " +
+          (a.amount / 100).toFixed(2) +
+          " • Taxa";
       } else if (a.kind === "Despesa") {
         amount = -a.amount;
         label = a.label;
         payment = a.method;
       } else if (a.kind === "Fechamento") {
         const last = await tx.entry.findFirst({
-          where: { kind },
+          where: { kind, operator: strict ? actor.id : undefined },
           orderBy: { id: "desc" },
         });
-        const shift = await tx.entry.findMany({
-          where: { id: { gt: last?.id ?? 0 } },
-        });
-        const cash = shift.reduce(
-          (n, e) => n + ((e.payments as Record<string, number>).Dinheiro || 0),
-          0,
-        );
+        const [summary] = await tx.$queryRaw<
+          { cash: string }[]
+        >`SELECT coalesce(sum((payments->>'Dinheiro')::bigint),0)::text AS cash FROM entries WHERE shop=${identity.shop} AND id>${Math.max(start, last?.id ?? 0)} AND (${!strict} OR operator=${actor.id})`;
+        const cash = Number(summary.cash);
         label =
           "Contado R$ " +
           (a.amount / 100).toFixed(2) +
@@ -248,21 +436,26 @@ export function save(
         a.kind === "Inventário"
       ) {
         const sale = a.kind === "Venda";
-        const rows = sale ? a.items : [{ id: a.id, q: a.q }];
+        const rows = sale
+          ? a.items
+          : [{ id: a.id, q: a.q }, ...(a.kind === "Compra" ? a.extra : [])];
         const products = await tx.product.findMany({
           where: { id: { in: rows.map((r) => r.id) } },
         });
         if (products.length !== rows.length)
           throw new Invalid("Confira os produtos.");
         for (const { id, q } of rows) {
-          const { name, price, cost, stock } = products.find(
+          const { name, price, cost, stock, category } = products.find(
             (p) => p.id === id,
           )!;
           if (sale && a.items.find((i) => i.id === id)?.price !== price)
             throw new Invalid("Preço atualizado. Recarregue o balcão.");
           const delta =
             a.kind === "Compra" ? q : a.kind === "Inventário" ? q - stock : -q;
-          const unitCost = a.kind === "Compra" ? (a.cost ?? cost) : cost;
+          const unitCost =
+            a.kind === "Compra"
+              ? (a.extra.find((i) => i.id === id)?.cost ?? a.cost ?? cost)
+              : cost;
           const avg =
             a.kind === "Compra"
               ? Math.round((cost * stock + unitCost * q) / (stock + q))
@@ -273,7 +466,11 @@ export function save(
             where: { id },
             data: { cost: avg, stock: { increment: delta } },
           });
-          items.push({ id, name, q, price, cost: unitCost });
+          const rebate = sale ? a.items.find((i) => i.id === id)!.rebate : 0;
+          if (sale && rebate >= q * price)
+            throw new Invalid("Desconto excede o valor do item.");
+          discount += rebate;
+          items.push({ id, name, q, price, cost: unitCost, category, rebate });
           amount += sale ? q * price : a.kind === "Compra" ? -q * unitCost : 0;
           margin += sale ? q * (price - cost) : 0;
         }

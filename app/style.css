@@ -8,6 +8,29 @@
   font-size: 13px;
 }
 @media print {
+  @page {
+    margin: 2mm;
+  }
+  .dialog[data-paper] {
+    padding: 0;
+    margin: 0;
+    width: 72mm;
+    max-width: 100%;
+    font: 10pt/1.35 monospace;
+    overflow-wrap: anywhere;
+  }
+  .dialog[data-paper="58"] {
+    width: 48mm;
+    font-size: 9pt;
+  }
+  .dialog[data-paper] article {
+    break-inside: avoid;
+    display: block;
+  }
+  .dialog[data-paper] * {
+    color: black !important;
+    background: white !important;
+  }
   .no-print {
     display: none !important;
   }

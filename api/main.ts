@@ -1,5 +1,5 @@
 import "reflect-metadata";
-import { allowed, schedule } from "./license";
+import { allowed, schedule, syncHealthy } from "./license";
 import "dotenv/config";
 import {
   Controller,
@@ -28,6 +28,7 @@ import {
 import { z } from "zod";
 import { HttpException } from "@nestjs/common";
 type Session = { shop: number; user: number; expires: number };
+import { shiftInfo } from "./store";
 const db = new PrismaClient(),
   sessions = new Map<string, Session>(),
   attempts = new Map<string, number>();
@@ -87,6 +88,10 @@ function invalid(e: any): never {
 }
 @Controller()
 class Store {
+  @Get("health") async health() {
+    await db.$queryRaw`SELECT 1`;
+    return { database: true, licenses: syncHealthy() };
+  }
   @Post("login") async login(
     @Req() r: any,
     @Res({ passthrough: true }) res: any,
@@ -110,6 +115,15 @@ class Store {
       select: publicMember,
       orderBy: { name: "asc" },
     });
+    if (
+      (
+        await db.shop.findUnique({
+          where: { id: shop.id },
+          select: { secret: true },
+        })
+      )?.secret !== shop.secret
+    )
+      throw new UnauthorizedException();
     issue(r, res, shop.id);
     return { name: shop.name, users, seats: shop.seats };
   }
@@ -151,6 +165,7 @@ class Store {
           throw new BadRequestException("Senha pessoal inválida.");
         id = m.id;
       }
+      auth(r, true);
       issue(r, res, shop, id);
       return { ok: true };
     } catch (e) {
@@ -188,7 +203,41 @@ class Store {
       async (tx) => {
         await scope(tx, session.shop);
         const me = await member(tx, session);
+        const shiftState = await shiftInfo(tx, me.id);
         const where = { shop: session.shop };
+        const lower = z.coerce
+          .number()
+          .int()
+          .min(0)
+          .max(2147483647)
+          .safeParse(r.headers["x-after"]);
+        const upper = z.coerce
+          .number()
+          .int()
+          .positive()
+          .max(2147483647)
+          .safeParse(r.headers["x-before"]);
+        const page = async () => {
+          const batch = await tx.entry.findMany({
+            where: {
+              ...where,
+              id: {
+                gt: lower.success ? lower.data : 0,
+                lt: upper.success ? upper.data : undefined,
+              },
+            },
+            omit: { requestId: true, requestHash: true },
+            orderBy: { id: "desc" },
+            take: lower.success ? 2001 : undefined,
+          });
+          const more = lower.success && batch.length > 2000;
+          if (more) batch.pop();
+          return { entries: batch, before: more ? batch.at(-1)?.id : null };
+        };
+        if (upper.success && lower.success) {
+          if (me.posOnly) throw new UnauthorizedException();
+          return page();
+        }
         const shop = await tx.shop.findUniqueOrThrow({
           where: { id: session.shop },
           select: publicShop,
@@ -200,6 +249,7 @@ class Store {
             omit: { cost: true, supplier: true },
           });
           return {
+            shiftState,
             me,
             shop: { id: shop.id, name: shop.name },
             users: [me],
@@ -217,16 +267,21 @@ class Store {
           where,
           orderBy: { name: "asc" },
         });
-        const entries = await tx.entry.findMany({
-          where,
-          omit: { requestId: true, requestHash: true },
-          orderBy: { id: "desc" },
-        });
+        const history = await page();
         const contacts = await tx.contact.findMany({
           where,
           orderBy: { name: "asc" },
         });
-        return { me, shop, users, products, entries, contacts };
+        return {
+          me,
+          shop,
+          users,
+          products,
+          ...history,
+          contacts,
+          shiftState,
+          syncDelayed: !syncHealthy(),
+        };
       },
       { isolationLevel: "RepeatableRead", timeout: 20000 },
     );
@@ -237,13 +292,32 @@ class Store {
       const key = z.uuid().safeParse(r.headers["idempotency-key"]);
       if (!key.success)
         throw new BadRequestException("Atualize a página antes de continuar.");
-      const saved = await save(db, r.body, identity, key.data);
+      const opening = r.headers["x-opening"];
+      const saved = await save(
+        db,
+        r.body,
+        identity,
+        key.data,
+        opening === undefined ? undefined : Number(opening),
+      );
       const { requestHash, requestId, margin, items, ...receipt } = saved;
       return {
         ...receipt,
         items: (
-          items as { id: number; name: string; q: number; price: number }[]
-        ).map(({ id, name, q, price }) => ({ id, name, q, price })),
+          items as {
+            id: number;
+            name: string;
+            q: number;
+            price: number;
+            rebate?: number;
+          }[]
+        ).map(({ id, name, q, price, rebate }) => ({
+          id,
+          name,
+          q,
+          price,
+          rebate,
+        })),
       };
     } catch (e) {
       invalid(e);
@@ -256,6 +330,8 @@ async function main() {
   const app = await NestFactory.create(App);
   app.getHttpServer().keepAliveTimeout = 65000;
   await app.listen(Number(process.env.API_PORT || 4312), "127.0.0.1");
-  schedule(db);
+  schedule(db, (id) => {
+    for (const [key, s] of sessions) if (s.shop === id) sessions.delete(key);
+  });
 }
 void main();
