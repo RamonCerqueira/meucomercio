@@ -79,11 +79,14 @@ const action = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("Fechamento"), amount: num }),
 ]);
 export class Invalid extends Error {}
-export function save(db: PrismaClient, body: unknown) {
+import { scope, member, Identity } from "./team";
+export function save(db: PrismaClient, body: unknown, identity: Identity) {
   const a = action.parse(body);
   return db.$transaction(
     async (tx) => {
-      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(4312)`;
+      await scope(tx, identity.shop);
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(4312,${identity.shop}::int)`;
+      await member(tx, identity);
       const kind = a.kind;
       let payments: Record<string, number> = {},
         contact = "contact" in a ? a.contact : undefined,
@@ -282,6 +285,7 @@ export function save(db: PrismaClient, body: unknown) {
         throw new Invalid("Valor acima do limite.");
       return tx.entry.create({
         data: {
+          operator: identity.user,
           kind,
           label,
           items,

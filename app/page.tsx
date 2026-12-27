@@ -46,7 +46,12 @@ type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
   items: { id: number; q: number; cost: number; price: number; name: string }[];
   payments: Record<string, number>;
 };
-type Data = { products: Product[]; entries: Entry[]; contacts: Contact[] };
+import { Access, Team, type Gate, type Account } from "./access";
+type Data = Account & {
+  products: Product[];
+  entries: Entry[];
+  contacts: Contact[];
+};
 const tabs = [
   "Visão geral",
   "Frente de caixa",
@@ -89,6 +94,11 @@ const colors = ["#0aad79", "#4d83d1", "#e8a341", "#8d77d6", "#91a4bd"];
 const days = () => Array.from({ length: 7 }, (_, i) => ago(6 - i));
 export default function Home() {
   const writing = useRef(false);
+  const [gate, unlock] = useState<Gate>();
+
+  function dataIdentity() {
+    return data?.me?.id ? data.shop.id + "/" + data.me.id : "";
+  }
   const [data, set] = useState<Data>(),
     [busy, lock] = useState(false),
     [loading, load] = useState(true),
@@ -114,7 +124,6 @@ export default function Home() {
     [cost, setCost] = useState(0),
     [margin, rate] = useState(35),
     [fee, tax] = useState(0),
-    [shop, name] = useState("Minha loja"),
     [person, view] = useState<Contact>(),
     [period, range] = useState(1);
   async function run(body?: unknown, path = "store") {
@@ -127,11 +136,21 @@ export default function Home() {
       if (body) {
         const r = await fetch("/api/" + path, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-identity": dataIdentity(),
+          },
           body: JSON.stringify(body),
         });
         if (r.status === 401 || path === "logout") {
           set(undefined);
+          unlock(undefined);
+          view(undefined);
+          select(undefined);
+          pick(undefined);
+          search("");
+          choose("Todos");
+          go(0);
           change({});
           open("");
           go(0);
@@ -149,6 +168,12 @@ export default function Home() {
               ? (await r.json()).message
               : "Falha ao salvar. Confira o histórico.",
           );
+        if (path === "login") {
+          unlock(await r.json());
+          return;
+        }
+        if (path === "team") tell("Alterações salvas.");
+        if (path === "enter") unlock(undefined);
         if (path === "store") {
           const saved = await r.json();
           open("");
@@ -160,9 +185,19 @@ export default function Home() {
           }
         }
       }
-      const r = await fetch("/api/store", { cache: "no-store" });
+      const r = await fetch("/api/store", {
+        cache: "no-store",
+        headers: { "x-identity": dataIdentity() },
+      });
       if (r.status === 401) {
         set(undefined);
+        unlock(undefined);
+        view(undefined);
+        select(undefined);
+        pick(undefined);
+        search("");
+        choose("Todos");
+        go(0);
         change({});
         open("");
         return;
@@ -206,7 +241,7 @@ export default function Home() {
   }
   useEffect(() => {
     theme(localStorage.theme === "dark");
-    name(localStorage.shop || "Minha loja");
+
     void run();
   }, []);
   useEffect(() => {
@@ -238,7 +273,7 @@ export default function Home() {
     const f: Record<string, unknown> = Object.fromEntries(
       new FormData(e.currentTarget),
     );
-    if (!data) return void run(f, "login");
+    if (!data) return;
     if (modal === "Cadastro" || modal === "Edição") f.favorite = !!f.favorite;
     for (const k of ["cost", "amount", "credit", "price"])
       if (k in f) f[k] = cents(f[k]);
@@ -264,55 +299,16 @@ export default function Home() {
   }
   if (!data)
     return (
-      <main className="login">
-        <div className="hero">
-          {brand}
-          <div>
-            <h1>
-              Sua loja,
-              <br />
-              suas conquistas.
-            </h1>
-            <p>Tudo o que você precisa para vender, organizar e crescer.</p>
-          </div>
-          <Shop />
-        </div>
-        <div className="access">
-          <form onSubmit={submit}>
-            {brand}
-            <h2>Boas-vindas!</h2>
-            <p>Entre para acompanhar sua loja.</p>
-            <label>
-              Senha da loja
-              <div className="search">
-                <LockKeyhole />
-                <input
-                  name="password"
-                  type={reveal ? "text" : "password"}
-                  placeholder="Digite sua senha"
-                  autoComplete="current-password"
-                  required
-                />
-                <button
-                  type="button"
-                  className="plain"
-                  aria-label="Mostrar ou ocultar senha"
-                  onClick={() => see(!reveal)}
-                >
-                  {reveal ? <EyeOff /> : <Eye />}
-                </button>
-              </div>
-            </label>
-            {error && <p role="alert">{error}</p>}
-            <button className="wide" disabled={busy || loading}>
-              {loading ? "Conectando…" : "Entrar na loja"}
-              <ArrowRight />
-            </button>
-          </form>
-        </div>
-      </main>
+      <Access
+        gate={gate}
+        run={run}
+        busy={busy}
+        error={error}
+        loading={loading}
+      />
     );
   const { products, entries, contacts } = data;
+  const shop = data.shop.name;
   const clients = contacts.filter((c) => c.kind === "Cliente"),
     suppliers = contacts.filter((c) => c.kind === "Fornecedor");
   const low = products.filter((p) => p.stock <= p.minimum);
@@ -482,7 +478,8 @@ export default function Home() {
             </i>
             <div className="grow">
               <b>
-                {e.kind} · #{e.id}
+                {e.kind} · #{e.id}{" "}
+                {data?.users.find((u) => u.id === e.operator)?.name}
               </b>
               <small>
                 {e.label} {contacts.find((c) => c.id === e.contact)?.name}
@@ -710,7 +707,9 @@ export default function Home() {
             <i>{shop.slice(0, 1)}</i>
             <span>
               {shop}
-              <small>Administrador</small>
+              <small>
+                {data.me.name} · {data.me.admin ? "Admin" : "Operador"}
+              </small>
             </span>
           </button>
         </header>
@@ -1211,28 +1210,21 @@ export default function Home() {
             </>
           )}
           {tab === 11 && (
-            <section>
-              <label>
-                Nome da loja
-                <input
-                  value={shop}
-                  onChange={(e) => {
-                    name(e.target.value);
-                    localStorage.shop = e.target.value;
-                  }}
-                />
-              </label>
-              <button onClick={mode}>
-                Usar tema {dark ? "claro" : "escuro"}
-              </button>
-              <p>
-                F2 · Abrir frente de caixa
-                <br />
-                F4 · Finalizar venda
-                <br />
-                Esc · Fechar janela
-              </p>
-            </section>
+            <>
+              <Team data={data} busy={busy} run={run} />
+              <section>
+                <button onClick={mode}>
+                  Usar tema {dark ? "claro" : "escuro"}
+                </button>
+                <p>
+                  F2 · Abrir frente de caixa
+                  <br />
+                  F4 · Finalizar venda
+                  <br />
+                  Esc · Fechar janela
+                </p>
+              </section>
+            </>
           )}
         </main>
       </div>

@@ -12,12 +12,55 @@ try {
   });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(process.env.STORE_URL || "http://127.0.0.1:4311");
+  if (process.env.TEST_API === "isolated")
+    await page.route("**/api/**", async (route) => {
+      const url = new URL(route.request().url());
+      const response = await route.fetch({
+        url: "http://127.0.0.1:14312" + url.pathname.slice(4),
+      });
+      await route.fulfill({ response });
+    });
+  await page.goto("http://127.0.0.1:4311");
+  await page.getByText("Abrir loja").waitFor();
   await page.locator("input[name=password]").fill(process.env.STORE_PASSWORD);
-  await page.getByText("Entrar na loja").waitFor();
   await page.screenshot({ path: "dist/login.png" });
-  await page.getByText("Entrar na loja").click();
+  await page.getByText("Abrir loja").click();
+  await page.locator("input[name=name],select[name=id]").first().waitFor();
+  if (process.env.TEST_API === "isolated") {
+    await page.locator("input[name=name]").fill("Dono");
+    await page
+      .locator("input[name=password]")
+      .fill(process.env.TEST_USER_PASSWORD);
+    await page
+      .locator("input[name=confirmation]")
+      .fill(process.env.TEST_USER_PASSWORD);
+    await page.getByRole("button", { name: "Criar administrador" }).click();
+  } else if (!process.env.TEST_USER_PASSWORD) {
+    await page.screenshot({ path: "dist/primeiro-acesso.png" });
+    console.log("Senha da loja aceita. Nenhuma conta alterada.");
+    await browser.close();
+    process.exit(0);
+  } else {
+    await page
+      .locator("input[name=password]")
+      .fill(process.env.TEST_USER_PASSWORD);
+    await page.getByText("Entrar na loja").click();
+  }
   await page.getByText("Desempenho de vendas").waitFor();
+  if (process.env.TEST_API === "isolated") {
+    await page.locator("nav div button").nth(11).click();
+    await page.getByRole("button", { name: "Novo usuário" }).click();
+    await page
+      .locator("form:has(input[name=password]) input[name=name]")
+      .fill("Equipe");
+    await page
+      .locator("input[name=password]")
+      .fill(process.env.TEST_USER_PASSWORD);
+    await page.getByRole("button", { name: "Cadastrar", exact: true }).click();
+    await page.getByText("2 de 5 usuários ativos", { exact: false }).waitFor();
+    await page.screenshot({ path: "dist/equipe.png", fullPage: true });
+    await page.locator("nav div button").first().click();
+  }
   await page.screenshot({ path: "dist/dashboard.png", fullPage: true });
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -52,5 +95,6 @@ try {
   assert.deepEqual(errors, []);
   console.log("Login e 12 módulos verificados em 1440 e 390px");
 } finally {
+  await browser.contexts()[0]?.pages()[0]?.unrouteAll({behavior:"wait"})
   await browser.close();
 }

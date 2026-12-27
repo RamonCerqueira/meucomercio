@@ -1,49 +1,82 @@
-
 model Contact {
- id Int @id @default(autoincrement())
- name String
- phone String
- kind String
- credit Int
- @@map("contacts")
+  shop   Int    @default(dbgenerated())
+  id     Int    @id @default(autoincrement())
+  name   String
+  phone  String
+  kind   String
+  credit Int
+
+  @@map("contacts")
 }
+
 generator client {
- provider = "prisma-client-js"
+  provider = "prisma-client-js"
 }
+
 datasource db {
- provider = "postgresql"
- url = env("DATABASE_URL")
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
+
 model Product {
- id Int @id @default(autoincrement())
- name String
- sku String @unique
- cost Int
- price Int
- stock Int
- minimum Int
- category String @default("")
- barcode String @default("")
- location String @default("")
- unit String @default("UN")
- expiry String @default("")
- supplier String @default("")
- favorite Boolean @default(false)
- @@map("products")
+  shop     Int     @default(dbgenerated())
+  id       Int     @id @default(autoincrement())
+  name     String
+  sku      String
+  cost     Int
+  price    Int
+  stock    Int
+  minimum  Int
+  category String  @default("")
+  barcode  String  @default("")
+  location String  @default("")
+  unit     String  @default("UN")
+  expiry   String  @default("")
+  supplier String  @default("")
+  favorite Boolean @default(false)
+
+  @@unique([shop, sku])
+  @@map("products")
 }
+
 model Entry {
- id Int @id @default(autoincrement())
- kind String
- label String
- amount Int
- method String
- margin Int
- items Json
- contact Int?
- due String @default("")
- reference Int?
- discount Int @default(0)
- payments Json @default("{}")
- created DateTime @default(now()) @db.Timestamptz
- @@map("entries")
+  shop      Int      @default(dbgenerated())
+  operator  Int?
+  id        Int      @id @default(autoincrement())
+  kind      String
+  label     String
+  amount    Int
+  method    String
+  margin    Int
+  items     Json
+  contact   Int?
+  due       String   @default("")
+  reference Int?
+  discount  Int      @default(0)
+  payments  Json     @default("{}")
+  created   DateTime @default(now()) @db.Timestamptz
+
+  @@map("entries")
+}
+
+model Shop {
+  id      Int    @id @default(autoincrement())
+  name    String
+  code    String @unique
+  secret  String
+  seats   Int    @default(5)
+  monthly Int    @default(5990)
+
+  @@map("shops")
+}
+
+model Member {
+  id     Int     @id @default(autoincrement())
+  shop   Int
+  name   String
+  secret String
+  admin  Boolean @default(false)
+  active Boolean @default(true)
+
+  @@map("members")
 }

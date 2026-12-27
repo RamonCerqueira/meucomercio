@@ -15,76 +15,224 @@ import { PrismaClient } from "@prisma/client";
 import { randomUUID } from "crypto";
 import { Invalid, save } from "./store";
 import { ZodError } from "zod";
+import {
+  scope,
+  member,
+  publicMember,
+  publicShop,
+  manage,
+  hash,
+  verify,
+  password,
+} from "./team";
+import { z } from "zod";
+import { HttpException } from "@nestjs/common";
+type Session = { shop: number; user: number; expires: number };
 const db = new PrismaClient(),
-  sessions = new Map<string, number>();
+  sessions = new Map<string, Session>(),
+  attempts = new Map<string, number>();
 const token = (r: any) => r.headers.cookie?.match(/(?:^|; )loja=([^;]+)/)?.[1];
-function auth(r: any) {
-  if ((sessions.get(token(r)) ?? 0) < Date.now())
+function auth(r: any, pending = false) {
+  const session = sessions.get(token(r));
+  if (!session || session.expires < Date.now() || (!pending && !session.user))
     throw new UnauthorizedException();
+  const expected = r.headers["x-identity"];
+  if (
+    !pending &&
+    (expected || r.method === "POST") &&
+    expected !== session.shop + "/" + session.user
+  )
+    throw new UnauthorizedException();
+  return session;
 }
-let attempts = 0;
+function issue(r: any, res: any, shop: number, user = 0) {
+  sessions.delete(token(r));
+  const id = randomUUID(),
+    maxAge = user ? 43200000 : 300000;
+  sessions.set(id, { shop, user, expires: Date.now() + maxAge });
+  res.cookie("loja", id, {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.SECURE_COOKIE === "true",
+    maxAge,
+  });
+}
+function limit(key: string) {
+  const n = (attempts.get(key) || 0) + 1;
+  attempts.set(key, n);
+  if (n > 12)
+    throw new BadRequestException(
+      "Aguarde um minuto antes de tentar novamente.",
+    );
+}
 setInterval(() => {
-  attempts = 0;
-  for (const [k, v] of sessions) if (v < Date.now()) sessions.delete(k);
+  attempts.clear();
+  for (const [k, v] of sessions) if (v.expires < Date.now()) sessions.delete(k);
 }, 60000).unref();
+function invalid(e: any): never {
+  if (e instanceof HttpException) throw e;
+  if (
+    e instanceof Invalid ||
+    e instanceof ZodError ||
+    ["P2002", "P2003", "P2025"].includes(e.code)
+  )
+    throw new BadRequestException(
+      e.code === "P2002"
+        ? "Nome ou código já cadastrado."
+        : e instanceof Invalid
+          ? e.message
+          : "Confira os dados. A senha deve ter pelo menos 8 caracteres.",
+    );
+  throw e;
+}
 @Controller()
 class Store {
-  @Post("login") login(@Req() r: any, @Res({ passthrough: true }) res: any) {
-    if (
-      ++attempts > 12 ||
-      !process.env.STORE_PASSWORD ||
-      r.body?.password !== process.env.STORE_PASSWORD
-    )
-      throw new UnauthorizedException();
-    const id = randomUUID();
-    sessions.set(id, Date.now() + 43200000);
-    res.cookie("loja", id, {
-      httpOnly: true,
-      sameSite: "strict",
-      secure: process.env.SECURE_COOKIE === "true",
-      maxAge: 43200000,
+  @Post("login") async login(
+    @Req() r: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const parsed = z
+      .object({
+        code: z.string().trim().toLowerCase().max(40),
+        password: z.string().max(128),
+      })
+      .safeParse(r.body);
+    if (!parsed.success) throw new UnauthorizedException();
+    const { code, password } = parsed.data;
+    limit("shop:" + code);
+    const shop = await db.shop.findUnique({ where: { code } });
+    const valid = await verify(password, shop?.secret || "");
+    if (!shop || !valid) throw new UnauthorizedException();
+    const users = await db.member.findMany({
+      where: { shop: shop.id, active: true },
+      select: publicMember,
+      orderBy: { name: "asc" },
     });
-    return { ok: true };
+    issue(r, res, shop.id);
+    return { name: shop.name, users };
   }
-  @Post("logout") logout(@Req() r: any) {
+  @Post("enter") async enter(
+    @Req() r: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const session = auth(r, true);
+    if (session.user) throw new UnauthorizedException();
+    const shop = session.shop;
+    limit("enter:" + shop);
+    try {
+      let id: number;
+      if (r.body.setup === true) {
+        const first = password.parse(r.body.password);
+        if (first !== r.body.confirmation)
+          throw new BadRequestException("As senhas precisam coincidir.");
+        const store = await db.shop.findUniqueOrThrow({ where: { id: shop } });
+        if (await verify(first, store.secret))
+          throw new BadRequestException(
+            "Use uma senha pessoal diferente da senha da loja.",
+          );
+        const admin = await manage(
+          db,
+          session,
+          { action: "add", name: r.body.name, password: r.body.password },
+          true,
+        );
+        id = admin.id;
+      } else {
+        const input = z
+          .object({ id: z.number().int().positive(), password: password })
+          .parse(r.body);
+        const m = await db.member.findFirst({
+          where: { shop, id: input.id, active: true },
+        });
+        if (!m || !(await verify(input.password, m.secret)))
+          throw new BadRequestException("Senha pessoal inválida.");
+        id = m.id;
+      }
+      issue(r, res, shop, id);
+      return { ok: true };
+    } catch (e) {
+      invalid(e);
+    }
+  }
+  @Post("team") async team(@Req() r: any) {
+    const session = auth(r);
+    try {
+      const result = await manage(db, session, r.body);
+      if (["toggle", "reset"].includes(r.body.action))
+        for (const [key, v] of sessions)
+          if (
+            v.shop === session.shop &&
+            v.user === result.id &&
+            key !== token(r)
+          )
+            sessions.delete(key);
+      return result;
+    } catch (e) {
+      invalid(e);
+    }
+  }
+  @Post("logout") logout(@Req() r: any, @Res({ passthrough: true }) res: any) {
     sessions.delete(token(r));
+    res.clearCookie("loja");
   }
   @Get("store") async read(
     @Req() r: any,
     @Res({ passthrough: true }) res: any,
   ) {
-    auth(r);
+    const session = auth(r);
     res.set("Cache-Control", "no-store");
-    const [products, entries, contacts] = await db.$transaction(
-      [
-        db.product.findMany({ orderBy: { name: "asc" } }),
-        db.entry.findMany({ orderBy: { id: "desc" } }),
-        db.contact.findMany({ orderBy: { name: "asc" } }),
-      ],
-      { isolationLevel: "RepeatableRead" },
+    return db.$transaction(
+      async (tx) => {
+        await scope(tx, session.shop);
+        const me = await member(tx, session);
+        const where = { shop: session.shop };
+        const shop = await tx.shop.findUniqueOrThrow({
+          where: { id: session.shop },
+          select: publicShop,
+        });
+        const users = await tx.member.findMany({
+          where,
+          select: publicMember,
+          orderBy: { id: "asc" },
+        });
+        const products = await tx.product.findMany({
+          where,
+          orderBy: { name: "asc" },
+        });
+        const entries = await tx.entry.findMany({
+          where,
+          orderBy: { id: "desc" },
+        });
+        const contacts = await tx.contact.findMany({
+          where,
+          orderBy: { name: "asc" },
+        });
+        return { me, shop, users, products, entries, contacts };
+      },
+      { isolationLevel: "RepeatableRead", timeout: 20000 },
     );
-    return { products, entries, contacts };
   }
   @Post("store") async write(@Req() r: any) {
-    auth(r);
     try {
-      return await save(db, r.body);
-    } catch (e: any) {
-      if (e instanceof Invalid || e instanceof ZodError || e.code === "P2002")
-        throw new BadRequestException(
-          e.code === "P2002"
-            ? "Código já cadastrado."
-            : e instanceof Invalid
-              ? e.message
-              : "Confira os campos.",
-        );
-      throw e;
+      return await save(db, r.body, auth(r));
+    } catch (e) {
+      invalid(e);
     }
   }
 }
 @Module({ controllers: [Store] })
 class App {}
-NestFactory.create(App).then((app) => {
+async function main() {
+  const initial = await db.shop.findUnique({ where: { code: "meucomercio" } });
+  if (initial && initial.secret === "") {
+    const secret = await hash(password.parse(process.env.STORE_PASSWORD));
+    await db.shop.updateMany({
+      where: { id: initial.id, secret: "" },
+      data: { secret },
+    });
+  }
+  const app = await NestFactory.create(App);
   app.getHttpServer().keepAliveTimeout = 65000;
-  return app.listen(4312, "127.0.0.1");
-});
+  await app.listen(Number(process.env.API_PORT || 4312), "127.0.0.1");
+}
+void main();

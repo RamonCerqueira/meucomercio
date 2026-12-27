@@ -1,0 +1,365 @@
+import { useState } from "react";
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  UserPlus,
+  Users,
+  KeyRound,
+} from "lucide-react";
+import { brand, Shop, money } from "./visual";
+type Member = { id: number; name: string; admin: boolean; active: boolean };
+export type Gate = { name: string; users: Member[] };
+export type Account = {
+  shop: {
+    name: string;
+    code: string;
+    seats: number;
+    monthly: number;
+    id: number;
+  };
+  me: Member;
+  users: Member[];
+};
+type Props = {
+  busy: boolean;
+  error: string;
+  run: (body: unknown, path: string) => Promise<void>;
+};
+export function Access({
+  gate,
+  busy,
+  error,
+  run,
+  loading,
+}: { gate?: Gate; loading: boolean } & Props) {
+  const [visible, reveal] = useState(false);
+  const setup = gate && !gate.users.length;
+  return (
+    <main className="login">
+      <div className="hero">
+        {brand}
+        <div>
+          <h1>
+            Sua loja,
+            <br />
+            suas conquistas.
+          </h1>
+          <p>Tudo o que você precisa para vender, organizar e crescer.</p>
+        </div>
+        <Shop />
+      </div>
+      <div className="access">
+        <form
+          key={gate ? "personal" : "store"}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const f = Object.fromEntries(new FormData(e.currentTarget));
+            if (!gate) localStorage.storeCode = String(f.code);
+            reveal(false);
+            void run(
+              !gate
+                ? f
+                : setup
+                  ? { ...f, setup: true }
+                  : { ...f, id: Number(f.id) },
+              gate ? "enter" : "login",
+            );
+          }}
+        >
+          {brand}
+          <h2>
+            {!gate
+              ? "Boas-vindas!"
+              : setup
+                ? "Crie seu administrador"
+                : gate.name}
+          </h2>
+          <p>
+            {!gate
+              ? "Abra sua loja para acessar a equipe."
+              : setup
+                ? "Este será o primeiro dos 5 usuários da loja. Use uma senha pessoal diferente da senha da loja."
+                : "Escolha seu usuário e entre com a senha pessoal."}
+          </p>
+          {!gate ? (
+            <label>
+              Código da loja
+              <input
+                name="code"
+                defaultValue={
+                  typeof window === "undefined"
+                    ? "meucomercio"
+                    : localStorage.storeCode || "meucomercio"
+                }
+                required
+                autoComplete="organization"
+              />
+            </label>
+          ) : setup ? (
+            <label>
+              Nome do administrador
+              <input name="name" minLength={2} maxLength={60} required />
+            </label>
+          ) : (
+            <label>
+              Usuário
+              <select name="id">
+                {gate.users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                    {u.admin ? " · Administrador" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            {gate ? "Senha pessoal" : "Senha da loja"}
+            <div className="search">
+              <LockKeyhole />
+              <input
+                name="password"
+                type={visible ? "text" : "password"}
+                minLength={8}
+                maxLength={128}
+                required
+                autoComplete={setup ? "new-password" : "current-password"}
+                placeholder={
+                  setup ? "Pelo menos 8 caracteres" : "Digite sua senha"
+                }
+              />
+              <button
+                type="button"
+                className="plain"
+                aria-label="Mostrar ou ocultar senha"
+                onClick={() => reveal(!visible)}
+              >
+                {visible ? <EyeOff /> : <Eye />}
+              </button>
+            </div>
+          </label>
+          {setup && (
+            <label>
+              Confirmar senha pessoal
+              <input
+                type="password"
+                name="confirmation"
+                autoComplete="new-password"
+                required
+                onInput={(e) => {
+                  const input = e.currentTarget;
+                  input.setCustomValidity(
+                    input.value ===
+                      (
+                        input.form!.elements.namedItem(
+                          "password",
+                        ) as HTMLInputElement
+                      ).value
+                      ? ""
+                      : "As senhas precisam coincidir.",
+                  );
+                }}
+              />
+            </label>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <button disabled={busy || loading} className="wide">
+            {loading
+              ? "Conectando…"
+              : !gate
+                ? "Abrir loja"
+                : setup
+                  ? "Criar administrador"
+                  : "Entrar na loja"}
+            <ArrowRight />
+          </button>
+          {gate && (
+            <button
+              type="button"
+              className="plain wide"
+              onClick={() => run({}, "logout")}
+            >
+              Voltar para lojas
+            </button>
+          )}
+        </form>
+      </div>
+    </main>
+  );
+}
+export function Team({
+  data,
+  busy,
+  run,
+}: { data: Account } & Omit<Props, "error">) {
+  const { shop, users, me } = data;
+  const active = users.filter((u) => u.active).length;
+  const [target, edit] = useState<Member>();
+  const [adding, add] = useState(false);
+  return (
+    <>
+      <section>
+        <div className="row">
+          <div>
+            <h3>{shop.name}</h3>
+            <small>Código de acesso · {shop.code}</small>
+          </div>
+          <div>
+            <b>Plano Profissional</b>
+            <small>{money(shop.monthly)} / mês por loja</small>
+          </div>
+        </div>
+        {me.admin && (
+          <form
+            className="actions"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(
+                {
+                  action: "rename",
+                  name: new FormData(e.currentTarget).get("name"),
+                },
+                "team",
+              );
+            }}
+          >
+            <label>
+              Nome da loja
+              <input
+                defaultValue={shop.name}
+                name="name"
+                minLength={2}
+                maxLength={60}
+                required
+              />
+            </label>
+            <button disabled={busy} className="ghost">
+              Salvar nome
+            </button>
+          </form>
+        )}
+      </section>
+      <section>
+        <div className="row">
+          <div>
+            <h3>Equipe da loja</h3>
+            <small>
+              {active} de {shop.seats} usuários ativos · Administrador incluído
+            </small>
+          </div>
+          {me.admin && (
+            <button
+              disabled={busy || active >= shop.seats}
+              onClick={() => {
+                edit(undefined);
+                add(true);
+              }}
+            >
+              <UserPlus />
+              Novo usuário
+            </button>
+          )}
+        </div>
+        {users.map((u) => (
+          <article key={u.id}>
+            <i>
+              <Users />
+            </i>
+            <div className="grow">
+              <b>
+                {u.name}
+                {u.id === me.id ? " (você)" : ""}
+              </b>
+              <small>
+                {u.admin ? "Administrador" : "Operador"} ·{" "}
+                {u.active ? "Ativo" : "Inativo"}
+              </small>
+            </div>
+            {me.admin && (
+              <div className="actions">
+                <button
+                  className="ghost"
+                  onClick={() => {
+                    edit(u);
+                    add(false);
+                  }}
+                >
+                  <KeyRound />
+                  Redefinir senha
+                </button>
+                {!u.admin && (
+                  <button
+                    className="ghost"
+                    disabled={busy || (!u.active && active >= shop.seats)}
+                    onClick={() => run({ action: "toggle", id: u.id }, "team")}
+                  >
+                    {u.active ? "Desativar" : "Ativar"}
+                  </button>
+                )}
+              </div>
+            )}
+          </article>
+        ))}
+        {me.admin && (adding || target) && (
+          <form
+            key={target?.id || "new"}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const fields = Object.fromEntries(new FormData(e.currentTarget));
+              await run(
+                { ...fields, action: adding ? "add" : "reset", id: target?.id },
+                "team",
+              );
+              edit(undefined);
+              add(false);
+            }}
+          >
+            <h3>
+              {adding ? "Cadastrar operador" : "Nova senha de " + target?.name}
+            </h3>
+            {adding && (
+              <>
+                <p>
+                  Operadores acessam vendas, estoque e dados financeiros. Apenas
+                  o administrador gerencia a equipe.
+                </p>
+                <label>
+                  Nome do usuário
+                  <input required name="name" minLength={2} maxLength={60} />
+                </label>
+              </>
+            )}
+            <label>
+              Senha pessoal
+              <input
+                name="password"
+                type="password"
+                minLength={8}
+                maxLength={128}
+                required
+                autoComplete="new-password"
+              />
+            </label>
+            <div className="actions">
+              <button disabled={busy}>
+                {adding ? "Cadastrar" : "Salvar senha"}
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => {
+                  edit(undefined);
+                  add(false);
+                }}
+              >
+                Cancelar
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+    </>
+  );
+}

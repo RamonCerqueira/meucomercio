@@ -17,11 +17,11 @@ Referência [Sistema para loja de variedades](chatgpt-conversation://6b3129ee-95
 | Fornecedores | Cadastrar contato, associar compras e ver histórico | Atualizar cadastro, consultar obrigações vinculadas |
 | Relatórios | Filtrar datas, imprimir resumo, consultar ticket, ranking por quantidade e meios de pagamento | Curva ABC, lucro por categoria, comparação mensal e horários de pico |
 | Meu Consultor | Ver lucro bruto do mês, movimento semanal e sugestão de compra baseada no estoque mínimo | Previsão por velocidade de venda, itens parados, ponto de equilíbrio e perguntas livres |
-| Configurações | Tema, nome local e atalhos | Preferências persistidas no servidor, usuários, perfis, permissões e auditoria |
+| Configurações | Tema, nome da loja, equipe com cinco vagas, administrador e operadores | Permissões granulares e auditoria completa |
 
 ## Limites antes da operação comercial
 
-- Uma loja, uma senha e sessões em memória. Antes de uma segunda loja, incluir empresa e filial em todas as consultas, índices e testes de isolamento.
+- Cada loja tem código, senha e usuários próprios. Os dados operacionais usam políticas por loja e cada novo lançamento registra o operador. Ainda não há agrupamento de filiais por empresa.
 - O PDV depende da conexão. Para operar offline, persistir o catálogo e a fila local, usar identificador único por venda e testar reconexão, reenvio e conflito de estoque antes de confirmar sincronização.
 - As formas de pagamento são registros manuais. Receber Pix ou cartão exige confirmação externa. O comprovante não tem valor fiscal.
 - A caixa física considera os lançamentos em dinheiro desde o fechamento anterior. O resultado estimado considera vendas menos custo, despesas e baixas a pagar. Não lance a mesma despesa duas vezes.

@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
-import { save, Invalid } from "./store";
+import { scope, manage, provision, verify } from "./team";
+import { save as persist, Invalid } from "./store";
 test("Venda, estoque, concorrência e caixa", async () => {
   const url = new URL(process.env.DATABASE_URL!);
   const schema = "test_" + Date.now();
@@ -11,12 +12,27 @@ test("Venda, estoque, concorrência e caixa", async () => {
   const db = new PrismaClient({ datasourceUrl: url.href });
   await db.$executeRawUnsafe("CREATE SCHEMA " + schema);
   try {
-    for (const migration of ["001_init", "002_management"])
+    for (const migration of ["001_init", "002_management", "003_tenants"])
       for (const sql of readFileSync(
         `prisma/migrations/${migration}/migration.sql`,
         "utf8",
       ).split(";"))
-        if (sql.trim()) await db.$executeRawUnsafe(sql);
+        if (sql.trim() && !["BEGIN", "COMMIT"].includes(sql.trim()))
+          await db.$executeRawUnsafe(sql);
+    const owner = await manage(
+      db,
+      { shop: 1, user: 0 },
+      { action: "add", name: "Dono", password: "teste-caderneta" },
+      true,
+    );
+    const identity = { shop: 1, user: owner.id };
+    const save = (client: PrismaClient, data: unknown) =>
+      persist(client, data, identity);
+    const first = () =>
+      db.$transaction(async (tx) => {
+        await scope(tx, 1);
+        return tx.product.findUniqueOrThrow({ where: { id: 1 } });
+      });
     for (const sku of ["A", "B"])
       await save(db, {
         kind: "Cadastro",
@@ -39,13 +55,13 @@ test("Venda, estoque, concorrência e caixa", async () => {
       }),
       Invalid,
     );
-    assert.equal(
-      (await db.product.findUniqueOrThrow({ where: { id: 1 } })).stock,
-      3,
-    );
+    assert.equal((await first()).stock, 3);
     const results = await Promise.allSettled([save(db, sale), save(db, sale)]);
     assert.equal(results.filter((x) => x.status === "fulfilled").length, 1);
-    const entry = await db.entry.findFirstOrThrow({ where: { kind: "Venda" } });
+    const entry = await db.$transaction(async (tx) => {
+      await scope(tx, 1);
+      return tx.entry.findFirstOrThrow({ where: { kind: "Venda" } });
+    });
     assert.equal(entry.amount, 700);
     assert.equal(entry.margin, 300);
     await save(db, {
@@ -58,10 +74,7 @@ test("Venda, estoque, concorrência e caixa", async () => {
       (await save(db, { kind: "Fechamento", amount: 600 })).label,
       /Diferença R\$ 0.00/,
     );
-    assert.equal(
-      (await db.product.findUniqueOrThrow({ where: { id: 1 } })).stock,
-      1,
-    );
+    assert.equal((await first()).stock, 1);
     const customer = await save(db, {
       kind: "Cliente",
       name: "Teste",
@@ -109,9 +122,71 @@ test("Venda, estoque, concorrência e caixa", async () => {
       label: "Teste",
       method: "Pix",
     });
-    const product = await db.product.findUniqueOrThrow({ where: { id: 1 } });
+    const product = await first();
     assert.equal(product.stock, 4);
     assert.equal(product.cost, 250);
+    const other = await provision(db, {
+      code: "segunda",
+      name: "Segunda",
+      pass: "teste-segunda",
+    });
+    const admin = await manage(
+      db,
+      { shop: other.id, user: 0 },
+      { action: "add", name: "Dono", password: "teste-segunda" },
+      true,
+    );
+    const tenant = { shop: other.id, user: admin.id };
+    await persist(
+      db,
+      {
+        kind: "Cadastro",
+        sku: "A",
+        name: "Outro",
+        stock: 1,
+        cost: 1,
+        price: 2,
+        minimum: 0,
+      },
+      tenant,
+    );
+    await assert.rejects(persist(db, sale, tenant), Invalid);
+    assert.equal(
+      await db.$transaction(async (tx) => {
+        await scope(tx, other.id);
+        return tx.product.count();
+      }),
+      1,
+    );
+    assert.equal(await db.product.count(), 0);
+    const add = (name: string) =>
+      manage(db, identity, { action: "add", name, password: "teste-equipe" });
+    const employee = await add("Caixa");
+    await assert.rejects(
+      manage(
+        db,
+        { shop: 1, user: employee.id },
+        { action: "rename", name: "Bloqueado" },
+      ),
+    );
+    await add("Ana");
+    await add("José");
+    const slots = await Promise.allSettled([add("João"), add("Rosa")]);
+    assert.equal(slots.filter((x) => x.status === "fulfilled").length, 1);
+    await manage(db, identity, { action: "toggle", id: employee.id });
+    await assert.rejects(persist(db, sale, { shop: 1, user: employee.id }));
+    await add("Maria");
+    await assert.rejects(
+      manage(db, identity, { action: "toggle", id: employee.id }),
+    );
+    assert.equal(
+      await verify(
+        "teste-equipe",
+        (await db.member.findUniqueOrThrow({ where: { id: employee.id } }))
+          .secret,
+      ),
+      true,
+    );
   } finally {
     await db.$executeRawUnsafe("DROP SCHEMA " + schema + " CASCADE");
     await db.$disconnect();
