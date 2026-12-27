@@ -105,6 +105,15 @@ const action = z.discriminatedUnion("kind", [
     label: str,
   }),
   z.object({ kind: z.literal("Turnos"), enabled: z.boolean() }),
+  z.object({
+    kind: z.literal("Revisão"),
+    when: z.number().int().positive().max(8640000000000000),
+    items: z
+      .array(z.object({ id: positive, q: positive, price: positive }))
+      .min(1)
+      .max(200),
+  }),
+  z.object({ kind: z.literal("Resolvida"), reference: positive, label: str }),
 ]);
 export class Invalid extends Error {}
 import { scope, member, Identity } from "./team";
@@ -150,6 +159,7 @@ export function save(
       const { strict, opening, start } = shiftState;
       if (
         actor.posOnly &&
+        a.kind !== "Revisão" &&
         !(strict && ["Abertura", "Fechamento"].includes(a.kind)) &&
         (a.kind !== "Venda" ||
           a.method === "Fiado" ||
@@ -210,7 +220,36 @@ export function save(
         rebate?: number;
         category?: string;
       }[] = [];
-      if (a.kind === "Turnos") {
+      if (a.kind === "Revisão") {
+        label =
+          "PDV offline · " +
+          new Date(a.when).toLocaleString("pt-BR", {
+            timeZone: "America/Sao_Paulo",
+          }) +
+          " · " +
+          a.items
+            .map(
+              (i) =>
+                i.q +
+                " × produto #" +
+                i.id +
+                " a R$ " +
+                (i.price / 100).toFixed(2),
+            )
+            .join(", ");
+      } else if (a.kind === "Resolvida") {
+        if (!actor.admin) throw new ForbiddenException();
+        if (
+          !(await tx.entry.findFirst({
+            where: { id: a.reference, kind: "Revisão" },
+          })) ||
+          (await tx.entry.findFirst({
+            where: { reference: a.reference, kind: "Resolvida" },
+          }))
+        )
+          throw new Invalid("Pendência inválida ou já resolvida.");
+        label = "#" + a.reference + " • " + a.label;
+      } else if (a.kind === "Turnos") {
         if (!actor.admin) throw new ForbiddenException();
         const movements = await tx.entry.findMany({
           where: {

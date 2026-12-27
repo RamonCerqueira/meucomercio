@@ -181,11 +181,11 @@ try {
     await page.keyboard.press("F4");
     await page.getByLabel("Dinheiro entregue (R$)").fill("100");
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
-    await page.getByText(/1 vendas aguardando/).waitFor({ timeout: 6000 });
+    await page.getByText(/1 venda aguardando/).waitFor({ timeout: 6000 });
     await page.context().setOffline(false);
     await page.getByRole("button", { name: "Sincronizar vendas" }).click();
     await page
-      .getByText(/1 vendas aguardando/)
+      .getByText(/1 venda aguardando/)
       .waitFor({ state: "hidden", timeout: 10000 });
   }
   assert.deepEqual(errors, []);

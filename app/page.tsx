@@ -170,6 +170,45 @@ export default function Home() {
       window.removeEventListener("online", check);
     };
   }, []);
+  async function transfer(t: Ticket) {
+    if (
+      busy ||
+      writing.current ||
+      !window.confirm(
+        "Encaminhar para conferência do administrador? Esta ação não registra a venda nem altera o estoque. O responsável deverá conferir o pagamento e registrar a venda manualmente, se necessário.",
+      )
+    )
+      return;
+    writing.current = true;
+    lock(true);
+    try {
+      const response = await fetch("/api/store", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-identity": t.owner,
+          "Idempotency-Key": t.key,
+        },
+        body: JSON.stringify({
+          kind: "Revisão",
+          when: t.when,
+          items: JSON.parse(t.encoded).items,
+        }),
+      });
+      if (!response.ok) throw Error();
+      await remove(t.key);
+    } catch {
+      err(
+        "Não foi possível transferir. Sincronize para verificar se a venda já foi registrada.",
+      );
+      return;
+    } finally {
+      writing.current = false;
+      lock(false);
+    }
+    await run();
+    tell("Enviado para conferência no Caixa.");
+  }
   async function reconcile() {
     if (busy || writing.current) return;
     writing.current = true;
@@ -968,11 +1007,32 @@ export default function Home() {
           )}
           {!!unsent.length && (
             <section>
-              <h3>{unsent.length} vendas aguardando confirmação</h3>
+              <h3>
+                {unsent.length} {unsent.length === 1 ? "venda" : "vendas"}{" "}
+                aguardando confirmação
+              </h3>
               {unsent.map((t) => (
                 <article key={t.key}>
                   {t.key.slice(0, 8)} ·{" "}
                   {new Date(t.when).toLocaleString("pt-BR")} · {money(t.amount)}
+                  <details>
+                    <summary>Conferir itens</summary>
+                    {JSON.parse(t.encoded).items.map(
+                      (i: { id: number; q: number; price: number }) => (
+                        <p key={i.id}>
+                          {i.q} × {catalog.get(i.id)?.name || "#" + i.id} ·{" "}
+                          {money(i.price)}
+                        </p>
+                      ),
+                    )}
+                    <button
+                      className="ghost"
+                      disabled={busy || offline}
+                      onClick={() => transfer(t)}
+                    >
+                      Encaminhar ao administrador
+                    </button>
+                  </details>
                 </article>
               ))}
               <button disabled={busy || offline} onClick={reconcile}>
@@ -980,6 +1040,32 @@ export default function Home() {
               </button>
             </section>
           )}
+          {data.me.admin &&
+            (tab === 0 || tab === 5) &&
+            entries
+              .filter(
+                (e) =>
+                  e.kind === "Revisão" &&
+                  !entries.some(
+                    (x) => x.kind === "Resolvida" && x.reference === e.id,
+                  ),
+              )
+              .map((e) => (
+                <section key={e.id}>
+                  <h3>
+                    Conferir venda offline #{e.id} ·{" "}
+                    {data.users.find((u) => u.id === e.operator)?.name}
+                  </h3>
+                  <p>{e.label}</p>
+                  <p>
+                    Sem baixa de estoque ou lançamento no caixa. Confira o
+                    pagamento e registre a venda se necessário.
+                  </p>
+                  <button onClick={() => show("Resolvida", undefined, e)}>
+                    Registrar resolução
+                  </button>
+                </section>
+              ))}
           {strict && tab === 1 && (
             <section className="row">
               <strong>
@@ -2055,6 +2141,17 @@ export default function Home() {
                   próximo expediente começa zerado.
                 </p>
                 {field("amount", "Dinheiro contado (R$)", undefined, "number")}
+              </>
+            )}
+            {modal === "Resolvida" && ref && (
+              <>
+                <p>
+                  Conferência #{ref.id} · {ref.label}
+                </p>
+                {field(
+                  "label",
+                  "Informe a solução e o número da venda, se houver",
+                )}
               </>
             )}
             {modal === "Conciliação" && ref && (
