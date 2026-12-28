@@ -56,7 +56,7 @@ type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
 };
 import { Access, Team, type Gate, type Account } from "./access";
 import { list, enqueue, remove, type Ticket } from "./queue";
-import { catalog, folded, keyOf, lists, type ListKey } from "../api/catalog";
+import { catalog as listCatalog, folded, keyOf, lists, type ListKey } from "../api/catalog";
 import { ManageLists, Counting } from "./inventory";
 type Choice = { value: string; label: string; search?: string };
 function PickList({
@@ -807,7 +807,7 @@ export default function Home() {
   const total =
     subtotal - discount - lines.reduce((n, p) => n + (rebates[p.id] || 0), 0);
   const dictionaries = (field: ListKey) =>
-    catalog(
+    listCatalog(
       field,
       entries,
       products.map((p) => p[field]),
