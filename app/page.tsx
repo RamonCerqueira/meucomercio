@@ -56,7 +56,13 @@ type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
 };
 import { Access, Team, type Gate, type Account } from "./access";
 import { list, enqueue, remove, type Ticket } from "./queue";
-import { catalog as listCatalog, folded, keyOf, lists, type ListKey } from "../api/catalog";
+import {
+  catalog as listCatalog,
+  folded,
+  keyOf,
+  lists,
+  type ListKey,
+} from "../api/catalog";
 import { ManageLists, Counting } from "./inventory";
 type Choice = { value: string; label: string; search?: string };
 function PickList({
@@ -896,6 +902,13 @@ export default function Home() {
         {title}
         <input
           name={k}
+          onKeyDown={(e) => {
+            if (k === "barcode" && e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              e.currentTarget.select();
+            }
+          }}
           defaultValue={v}
           type={type}
           required={required}
@@ -1400,7 +1413,19 @@ export default function Home() {
               {[9, 6].includes(tab) && dateRange}
             </div>
           </div>
-          {notice && <p role="status">{notice}</p>}
+          {notice && <p role="status">{notice}</p>}{" "}
+          {data.me.admin && (
+            <Counting
+              key={dataIdentity()}
+              identity={dataIdentity()}
+              active={tab === 3}
+              products={products}
+              entries={entries}
+              users={data.users}
+              busy={busy}
+              run={run}
+            />
+          )}
           {[0, 1, 3, 10].includes(tab) && !!(low.length + expiring.length) && (
             <section className="stock-warning" role="status">
               <div className="row">
@@ -1562,15 +1587,7 @@ export default function Home() {
                     run={run}
                   />
                 )}
-                {data.me.admin && tab === 3 && (
-                  <Counting
-                    products={products}
-                    entries={entries}
-                    users={data.users}
-                    busy={busy}
-                    run={run}
-                  />
-                )}
+
                 {visible.length > limit && (
                   <button className="ghost" onClick={() => expand(limit + 60)}>
                     Mostrar mais · {limit} de {visible.length} produtos

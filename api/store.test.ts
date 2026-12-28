@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
+import { stockDraft, readDraft } from "./draft";
 import { allowed } from "./license";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -23,6 +24,7 @@ test("Venda, estoque, concorrência e caixa", async () => {
       "005_document",
       "006_checkout",
       "007_first_access",
+      "008_stock_drafts",
     ])
       for (const sql of readFileSync(
         `prisma/migrations/${migration}/migration.sql`,
@@ -425,6 +427,62 @@ test("Venda, estoque, concorrência e caixa", async () => {
       label: "Liberado",
       amount: 1,
       method: "Pix",
+    });
+    const volume = 3000;
+    const version = randomUUID();
+    const initial = {
+      base: null,
+      version,
+      label: "Balanço geral",
+      changes: [],
+      clear: false,
+    };
+    await stockDraft(db, identity, initial);
+    await stockDraft(db, identity, initial);
+    await assert.rejects(
+      stockDraft(db, identity, { ...initial, version: randomUUID() }),
+      /outra sessão/,
+    );
+    await db.$transaction(async (tx) => {
+      await scope(tx, 1);
+      await tx.$executeRaw`INSERT INTO products(sku,name,price,cost,stock,minimum) SELECT 'VOLUME-'||i,'Teste '||i,300,100,1,0 FROM generate_series(1,${volume}::int) i`;
+      await tx.$executeRaw`INSERT INTO stock_draft_lines(shop,owner_id,product,snapshot)
+       SELECT shop,${owner.id},id,jsonb_build_object('id',id,'name',name,'sku',sku,'cost',cost,'unit',unit,'category',category,'location',location,'expected',stock,'q',2) FROM products WHERE shop=1 AND sku LIKE 'VOLUME-%'`;
+      assert.equal((await readDraft(tx, identity)).lines.length, volume);
+    });
+    const stored = await stockDraft(db, identity);
+    if (!("lines" in stored)) throw Error("Contagem não recuperada");
+    const patch = {
+      ...initial,
+      base: version,
+      version: randomUUID(),
+      changes: [{ ...stored.lines[0], expected: 3 }],
+    };
+    await stockDraft(db, identity, patch);
+    const finish = {
+      kind: "Contagem",
+      version: patch.version,
+      label: initial.label,
+    };
+    await assert.rejects(save(db, finish), /Nenhum ajuste/);
+    const next = randomUUID();
+    await stockDraft(db, identity, {
+      ...patch,
+      base: patch.version,
+      version: next,
+      changes: [stored.lines[0]],
+    });
+    const batch = await save(db, { ...finish, version: next });
+    assert.equal((batch.items as unknown[]).length, volume);
+    await db.$transaction(async (tx) => {
+      await scope(tx, 1);
+      assert.equal((await readDraft(tx, identity)).lines.length, 0);
+      assert.equal(
+        await tx.product.count({
+          where: { shop: 1, stock: 2, sku: { startsWith: "VOLUME-" } },
+        }),
+        volume,
+      );
     });
   } finally {
     await db.$executeRawUnsafe("DROP SCHEMA " + schema + " CASCADE");

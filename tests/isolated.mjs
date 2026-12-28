@@ -18,6 +18,7 @@ try {
     "005_document",
     "006_checkout",
     "007_first_access",
+    "008_stock_drafts",
   ]) {
     for (const sql of readFileSync(
       "prisma/migrations/" + m + "/migration.sql",

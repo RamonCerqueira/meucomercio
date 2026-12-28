@@ -15,6 +15,7 @@ import { NestFactory } from "@nestjs/core";
 import { PrismaClient } from "@prisma/client";
 import { randomUUID, createHash } from "crypto";
 import { Invalid, save } from "./store";
+import { stockDraft } from "./draft";
 import { report } from "./report";
 import { ZodError } from "zod";
 import {
@@ -371,6 +372,16 @@ class Store {
       },
       { isolationLevel: "RepeatableRead", timeout: 20000 },
     );
+  }
+  @Get("stock-draft") async draft(@Req() r: any) {
+    return stockDraft(db, auth(r));
+  }
+  @Post("stock-draft") async patchDraft(@Req() r: any) {
+    try {
+      return await stockDraft(db, auth(r), r.body ?? null);
+    } catch (e) {
+      invalid(e);
+    }
   }
   @Post("store") async write(@Req() r: any) {
     try {

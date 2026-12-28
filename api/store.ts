@@ -9,6 +9,7 @@ import {
   type ListKey,
 } from "./catalog";
 import { z } from "zod";
+import { readDraft, deleteDraft } from "./draft";
 import { createHash } from "node:crypto";
 import { ForbiddenException } from "@nestjs/common";
 const num = z.number().int().min(0).max(99999999),
@@ -41,6 +42,7 @@ const action = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("Contagem"),
     label: str,
+    version: z.uuid().optional(),
     lines: z
       .array(
         z.object({
@@ -55,7 +57,7 @@ const action = z.discriminatedUnion("kind", [
         }),
       )
       .min(1)
-      .max(200),
+      .optional(),
   }),
   z.object({
     kind: z.enum(["Categoria", "Unidade", "Localização"]),
@@ -340,13 +342,24 @@ export function save(
       } else if (a.kind === "Contagem") {
         if (!actor.admin) throw new ForbiddenException();
         label = a.label;
+        let lines = a.lines;
+        if (a.version) {
+          const draft = await readDraft(tx, identity);
+          if (draft.version !== a.version || draft.label.trim() !== label)
+            throw new Invalid("A contagem mudou. Recarregue para revisar.");
+          lines = draft.lines.map((l) => ({ ...l, q: l.q! }));
+          await deleteDraft(tx, identity, a.version);
+        }
+        if (!lines?.length) throw new Invalid("Nenhum produto contado.");
         const rows = await tx.product.findMany({
-          where: { shop: identity.shop, id: { in: a.lines.map((l) => l.id) } },
+          where: { shop: identity.shop },
         });
-        if (rows.length !== a.lines.length)
+        const index = new Map(rows.map((p) => [p.id, p]));
+        if (new Set(lines.map((l) => l.id)).size !== lines.length)
           throw new Invalid("Produtos inválidos ou repetidos.");
-        for (const line of a.lines) {
-          const p = rows.find((p) => p.id === line.id)!;
+        for (const line of lines) {
+          const p = index.get(line.id);
+          if (!p) throw new Invalid("Produto não encontrado.");
           if (
             p.stock !== line.expected ||
             p.unit !== line.unit ||
@@ -359,11 +372,6 @@ export function save(
               p.name + " mudou. Nenhum ajuste aplicado. Atualize e reconte.",
             );
           const delta = line.q - p.stock;
-          if (delta)
-            await tx.product.update({
-              where: { id: p.id },
-              data: { stock: line.q },
-            });
           const { id, name, sku, price, cost, category, location, unit } = p;
           items.push({
             id,
@@ -378,6 +386,11 @@ export function save(
             delta,
           });
         }
+        const changes = items
+          .filter((i) => i.delta)
+          .map(({ id, q }) => ({ id, q }));
+        if (changes.length)
+          await tx.$executeRaw`UPDATE products p SET stock=c.q FROM jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) AS c(id int,q int) WHERE p.shop=${identity.shop} AND p.id=c.id`;
       } else if (a.kind === "Revisão") {
         label =
           "PDV offline · " +

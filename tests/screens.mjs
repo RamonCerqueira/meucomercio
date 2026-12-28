@@ -151,6 +151,7 @@ try {
     for (const [key, value] of Object.entries({
       name: "Produto de teste",
       sku: "QA001",
+      barcode: "0012345678905",
       cost: "2",
       price: "5",
       stock: "2",
@@ -177,7 +178,18 @@ try {
     await tool.getByText("Papelária", { exact: true }).waitFor();
     await page.locator("nav div button").nth(3).click();
     await tool.locator("summary").first().click();
-    await tool.getByLabel("Contado QA001").fill("2");
+    const scanner = tool.getByLabel("Leitora de código de barras");
+    for (const code of ["0012345678905", "0012345678905", "404"]) {
+      await scanner.fill(code);
+      await scanner.press("Enter");
+    }
+    await tool.getByText(/Código não encontrado/).waitFor();
+    await tool.getByText("Pausar contagem").click();
+    await page.locator("nav div button").nth(2).click();
+    await page.locator("nav div button").nth(3).click();
+    await tool.locator("summary").first().click();
+    await tool.getByText("Contagem salva na loja").waitFor();
+    assert.equal(await tool.getByLabel("Contado QA001").inputValue(), "2");
     await tool.getByText("Revisar contagem").click();
     await tool.getByText("100% de acurácia").waitFor();
     await tool.getByLabel("Identificação da contagem").fill("Lote inicial");

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Product } from "@prisma/client";
 import { catalog, folded, keyOf, lists, type ListKey } from "../api/catalog";
 import { money } from "./visual";
@@ -204,53 +204,403 @@ function Detail({ line: l }: { line: Line }) {
     </div>
   );
 }
+type CountProduct = Pick<
+  Product,
+  "id" | "sku" | "stock" | "unit" | "category" | "location" | "cost" | "name"
+>;
+type CountLine = { p: CountProduct; value: string };
+type SavedRow = Omit<CountProduct, "stock"> & {
+  expected: number;
+  q: number | null;
+};
+function useDraft(identity: string, active: boolean) {
+  const [draft, set] = useState<Record<number, CountLine>>({}),
+    [label, title] = useState(""),
+    [status, show] = useState("loading"),
+    [attempt, retry] = useState(0);
+  const state = useRef({
+    base: null as string | null,
+    changes: new Map<number, SavedRow>(),
+    pending: "",
+    dirty: false,
+    clear: false,
+    label: "",
+    sending: false,
+  }).current;
+  const headers = {
+    "x-identity": identity,
+    "content-type": "application/json",
+  };
+  useEffect(() => {
+    if (!active || state.sending || state.dirty || state.pending) return;
+    let live = true;
+    show("loading");
+    fetch("/api/stock-draft", {
+      headers: { "x-identity": identity },
+      cache: "no-store",
+    })
+      .then(async (r) => {
+        if (!r.ok) throw Error();
+        const saved = await r.json();
+        if (!live) return;
+        const next: Record<number, CountLine> = {};
+        for (const { q, expected, ...p } of saved.lines)
+          next[p.id] = { p: { ...p, stock: expected }, value: String(q) };
+        state.base = saved.version;
+        state.label = saved.label;
+        title(saved.label);
+        set(next);
+        show("saved");
+      })
+      .catch(() => {
+        if (live) show("unavailable");
+      });
+    return () => {
+      live = false;
+    };
+  }, [active, identity, attempt, state]);
+  useEffect(() => {
+    function warn(e: BeforeUnloadEvent) {
+      if (state.dirty || state.pending) {
+        e.preventDefault();
+        e.returnValue = true;
+      }
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [state]);
+  async function flush() {
+    if (state.sending) return;
+    state.sending = true;
+    show("saving");
+    try {
+      while (state.pending || state.dirty) {
+        if (!state.pending) {
+          const changes = Array.from(state.changes.values()).slice(0, 12);
+          for (const c of changes) state.changes.delete(c.id);
+          state.pending = JSON.stringify({
+            version: crypto.randomUUID(),
+            base: state.base,
+            changes,
+            label: state.label,
+            clear: state.clear,
+          });
+          state.clear = false;
+          state.dirty = !!state.changes.size;
+        }
+        const r = await fetch("/api/stock-draft", {
+          method: "POST",
+          headers,
+          body: state.pending,
+          keepalive: true,
+        });
+        if (r.status === 409) {
+          show("conflict");
+          return;
+        }
+        if (!r.ok) throw Error();
+        state.base = (await r.json()).version;
+        state.pending = "";
+      }
+      show("saved");
+    } catch {
+      show("error");
+    } finally {
+      state.sending = false;
+    }
+  }
+  function update(p: CountProduct, value: string) {
+    const {
+      id,
+      name,
+      sku,
+      stock: expected,
+      category,
+      unit,
+      location,
+      cost,
+    } = p;
+    state.changes.set(id, {
+      id,
+      name,
+      sku,
+      expected,
+      category,
+      unit,
+      location,
+      cost,
+      q: value === "" ? null : Number(value),
+    });
+    set((old) => {
+      const next = { ...old };
+      if (value === "") delete next[id];
+      else next[id] = { p, value };
+      return next;
+    });
+    state.dirty = true;
+    void flush();
+  }
+  function rename(value: string) {
+    state.label = value;
+    title(value);
+    state.dirty = true;
+    void flush();
+  }
+  function clear(finished: boolean) {
+    set({});
+    title("");
+    state.label = "";
+    if (finished) {
+      state.base = null;
+      show("saved");
+    } else {
+      state.clear = true;
+      state.dirty = true;
+      void flush();
+    }
+  }
+  return {
+    draft,
+    label,
+    status,
+    update,
+    rename,
+    clear,
+    base: state.base,
+    flush,
+    reload: () => retry((n) => n + 1),
+  };
+}
+function CountHistory({ items }: { items: Line[] }) {
+  const [expanded, open] = useState(false),
+    [limit, more] = useState(50);
+  return (
+    <details onToggle={(e) => open(e.currentTarget.open)}>
+      <summary>Detalhar {items.length} produtos</summary>
+      {expanded && (
+        <>
+          {items.slice(0, limit).map((l) => (
+            <div className="stock-line" key={l.id}>
+              <Detail line={l} />
+            </div>
+          ))}
+          {limit < items.length && (
+            <button className="ghost" onClick={() => more(limit + 50)}>
+              Mostrar mais
+            </button>
+          )}
+        </>
+      )}
+    </details>
+  );
+}
 export function Counting({
   products,
   entries,
   users,
   busy,
   run,
-}: Props & { users: { id: number; name: string }[] }) {
-  const [draft, set] = useState<Record<number, { p: Product; value: string }>>(
-      {},
-    ),
-    [filters, filter] = useState({ category: "", location: "", unit: "" }),
+  identity,
+  active,
+}: Props & {
+  users: { id: number; name: string }[];
+  identity: string;
+  active: boolean;
+}) {
+  const { draft, label, status, update, rename, clear, base, flush, reload } =
+    useDraft(identity, active);
+  const [filters, filter] = useState({ category: "", location: "", unit: "" }),
     [query, search] = useState(""),
     [review, check] = useState(false),
-    [label, title] = useState(""),
-    [limit, more] = useState(40);
-  const matches = products.filter(
-    (p) =>
-      fields.every(
-        (k) => !filters[k] || filters[k] === (keyOf(k, p[k]) || "-"),
-      ) && folded([p.name, p.sku, p.barcode].join(" ")).includes(folded(query)),
+    [limit, more] = useState(40),
+    [feedback, notify] = useState(""),
+    [reviewLimit, expand] = useState(60);
+  const panel = useRef<HTMLDetailsElement>(null);
+  const index = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products],
   );
-  const rows = Object.values(draft),
-    lines = rows.map(({ p, value }) => ({
-      ...p,
-      q: Number(value),
-      delta: Number(value) - p.stock,
-    }));
-  const reset = () => {
-    set({});
-    title("");
+  const codes = useMemo(() => {
+    const options = new Map<string, Product | null>();
+    for (const p of products)
+      for (const code of new Set([p.sku.trim(), p.barcode.trim()]))
+        if (code) options.set(code, options.has(code) ? null : p);
+    return options;
+  }, [products]);
+  const matches = useMemo(
+    () =>
+      products.filter(
+        (p) =>
+          fields.every(
+            (k) => !filters[k] || filters[k] === (keyOf(k, p[k]) || "-"),
+          ) &&
+          folded([p.name, p.sku, p.barcode].join(" ")).includes(folded(query)),
+      ),
+    [products, filters, query],
+  );
+  if (!active) return null;
+  const locked = busy || (status !== "saved" && status !== "saving");
+  const rows = Object.values(draft);
+  const lines = review
+    ? rows.map(({ p, value }) => ({
+        ...p,
+        q: Number(value),
+        delta: Number(value) - p.stock,
+      }))
+    : [];
+  function changed(p: CountProduct) {
+    const current = index.get(p.id);
+    return (
+      !current ||
+      current.stock !== p.stock ||
+      current.sku !== p.sku ||
+      current.unit !== p.unit ||
+      current.location !== p.location ||
+      current.category !== p.category ||
+      current.cost !== p.cost
+    );
+  }
+  const stale = rows.filter((r) => changed(r.p));
+  const reset = (finished: boolean) => {
+    clear(finished);
     check(false);
     search("");
+    notify("");
     filter({ category: "", location: "", unit: "" });
   };
+  function scan(raw: string) {
+    const code = raw.trim();
+    if (!code || locked) return;
+    const p = codes.get(code);
+    if (!p) {
+      notify(
+        p === null
+          ? "Código ambíguo. Confira o cadastro."
+          : "Código não encontrado: " + code,
+      );
+      return;
+    }
+    if (
+      fields.some((k) => filters[k] && filters[k] !== (keyOf(k, p[k]) || "-"))
+    ) {
+      notify(p.name + " está fora dos filtros. Nenhuma unidade somada.");
+      return;
+    }
+    const old = draft[p.id];
+    if (old && changed(old.p)) {
+      notify("Reconte " + p.name + " antes de continuar.");
+      return;
+    }
+    const q = Number(old?.value || 0) + 1;
+    if (q > 99999999) {
+      notify("Quantidade máxima por produto atingida.");
+      return;
+    }
+    update(old?.p || p, String(q));
+    notify(p.name + " · " + q + " " + p.unit + " contados");
+  }
   const history = entries.filter((e) => e.kind === "Contagem");
   return (
-    <details className="stock-tool">
+    <details className="stock-tool" ref={panel}>
       <summary>
         Contagem de estoque
         {rows.length ? " · " + rows.length + " em andamento" : ""}
       </summary>
       <p>
-        Conte até 200 produtos por lote. Deixe em branco os não conferidos. Zero
-        indica falta total. O rascunho é descartado ao sair da aba Estoque.
+        Uma contagem por administrador nesta loja. Aguarde a confirmação de
+        salvamento antes de sair. Em branco ignora o item. Zero indica falta
+        total.
       </p>
+      <div className="stock-controls" role="status">
+        {status === "saved"
+          ? rows.length || label
+            ? "Contagem salva na loja"
+            : "Pronto para contar"
+          : status === "loading"
+            ? "Carregando contagem…"
+            : status === "saving"
+              ? "Salvando…"
+              : status === "conflict"
+                ? "Outra sessão alterou esta contagem. Anote as últimas alterações e recarregue."
+                : status === "error"
+                  ? "Não foi possível salvar. Não feche a página."
+                  : "Não foi possível abrir a contagem."}
+        {status === "error" && (
+          <button onClick={() => void flush()}>Tentar salvar novamente</button>
+        )}
+        {status === "unavailable" && (
+          <button onClick={reload}>Tentar carregar</button>
+        )}
+        {!!rows.length && (
+          <button
+            className="ghost"
+            disabled={busy || status !== "saved"}
+            onClick={() => {
+              check(false);
+              notify("");
+              if (panel.current) panel.current.open = false;
+            }}
+          >
+            Pausar contagem
+          </button>
+        )}
+      </div>
+      <label>
+        Identificação da contagem
+        <input
+          disabled={locked}
+          maxLength={120}
+          placeholder="Ex. Conferência do corredor A"
+          value={label}
+          onChange={(e) => rename(e.target.value)}
+        />
+      </label>
+      {!!stale.length && (
+        <div className="stock-warning">
+          <strong>Reconte os itens alterados antes de confirmar.</strong>
+          {stale.map(({ p, value }) => (
+            <div key={p.id} className="stock-line">
+              <span>
+                {p.name} · contagem anterior {value}
+              </span>
+              <button
+                disabled={locked}
+                onClick={() => {
+                  update(p, "");
+                  check(false);
+                  search(index.get(p.id)?.sku || "");
+                  filter({ category: "", location: "", unit: "" });
+                }}
+              >
+                Retirar para recontar
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       {!review && (
         <>
+          <label>
+            Leitora de código de barras
+            <input
+              disabled={locked}
+              autoComplete="off"
+              placeholder="Leia o código ou digite o SKU e pressione Enter"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  scan(e.currentTarget.value);
+                  e.currentTarget.value = "";
+                }
+              }}
+            />
+          </label>
+          <small>
+            Com o cursor neste campo, cada leitura com Enter soma 1. Para
+            informar várias unidades, digite a quantidade na lista.
+          </small>
+          <strong role="status">{feedback}</strong>
           <div className="stock-controls">
             {fields.map((k) => (
               <label key={k}>
@@ -303,17 +653,15 @@ export function Counting({
                 </div>
                 <input
                   aria-label={"Contado " + p.sku}
-                  disabled={busy || (!draft[p.id] && rows.length >= 200)}
+                  disabled={locked || (!!draft[p.id] && changed(draft[p.id].p))}
                   inputMode="numeric"
                   placeholder="Contado"
                   value={draft[p.id]?.value ?? ""}
                   onChange={(e) => {
                     const value = e.target.value;
                     if (!/^\d{0,8}$/.test(value)) return;
-                    const next = { ...draft };
-                    if (!value) delete next[p.id];
-                    else next[p.id] = { p: draft[p.id]?.p || p, value };
-                    set(next);
+                    update(draft[p.id]?.p || p, value);
+                    notify("");
                   }}
                 />
               </div>
@@ -326,25 +674,21 @@ export function Counting({
           </div>
         </>
       )}
-      {review && (
+      {review && rows.length > 0 && (
         <>
           <Metrics lines={lines} />
           <div className="stock-scroll">
-            {lines.map((l) => (
+            {lines.slice(0, reviewLimit).map((l) => (
               <div key={l.id} className="stock-line">
                 <Detail line={l} />
               </div>
             ))}
           </div>
-          <label>
-            Identificação da contagem
-            <input
-              maxLength={120}
-              placeholder="Ex. Conferência do corredor A"
-              value={label}
-              onChange={(e) => title(e.target.value)}
-            />
-          </label>
+          {lines.length > reviewLimit && (
+            <button className="ghost" onClick={() => expand(reviewLimit + 60)}>
+              Mostrar mais
+            </button>
+          )}
           <p>
             A confirmação ajusta somente os produtos acima, inclusive os de
             outros filtros.
@@ -354,14 +698,21 @@ export function Counting({
       <div className="stock-controls">
         <button
           className={review ? "ghost" : ""}
-          disabled={busy || !rows.length}
+          disabled={busy || !rows.length || status !== "saved"}
           onClick={() => check(!review)}
         >
           {review ? "Voltar à contagem" : "Revisar contagem"}
         </button>
         {review && (
           <button
-            disabled={busy || !label.trim()}
+            disabled={
+              busy ||
+              !label.trim() ||
+              !base ||
+              status !== "saved" ||
+              !!stale.length ||
+              !rows.length
+            }
             onClick={() => {
               if (
                 confirm(
@@ -374,30 +725,10 @@ export function Counting({
                   {
                     kind: "Contagem",
                     label,
-                    lines: lines.map(
-                      ({
-                        id,
-                        q,
-                        stock,
-                        category,
-                        unit,
-                        location,
-                        sku,
-                        cost,
-                      }) => ({
-                        id,
-                        q,
-                        expected: stock,
-                        category,
-                        unit,
-                        location,
-                        sku,
-                        cost,
-                      }),
-                    ),
+                    version: base,
                   },
                   "store",
-                  reset,
+                  () => reset(true),
                 );
             }}
           >
@@ -406,10 +737,10 @@ export function Counting({
         )}
         {!!rows.length && (
           <button
-            disabled={busy}
+            disabled={busy || status !== "saved"}
             className="ghost"
             onClick={() => {
-              if (confirm("Descartar a contagem em andamento?")) reset();
+              if (confirm("Descartar a contagem em andamento?")) reset(false);
             }}
           >
             Descartar
@@ -425,11 +756,7 @@ export function Counting({
               "Operador " + h.operator}
           </summary>
           <Metrics lines={h.items} />
-          {h.items.map((l) => (
-            <div className="stock-line" key={l.id}>
-              <Detail line={l} />
-            </div>
-          ))}
+          <CountHistory items={h.items} />
         </details>
       ))}
     </details>
