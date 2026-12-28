@@ -6,6 +6,15 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 @CapacitorPlugin(name = "StorePrint")
 public class StorePrint extends Plugin {
+    @PluginMethod public void downloadUpdate(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                getActivity().startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://meucomercio.genioplay.com.br/android/MeuComercio.apk")));
+                call.resolve();
+            } catch(Exception e) { call.reject("Navegador indisponível",e); }
+        });
+    }
     @PluginMethod public void print(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             try {

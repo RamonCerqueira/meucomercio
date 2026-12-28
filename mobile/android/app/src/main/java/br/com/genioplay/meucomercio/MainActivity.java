@@ -15,7 +15,7 @@ public class MainActivity extends BridgeActivity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 android.net.Uri uri = request.getUrl();
                 if ("https".equals(uri.getScheme()) && "meucomercio.genioplay.com.br".equals(uri.getHost())
-                    && uri.getPath() != null && uri.getPath().startsWith("/api/")) return null;
+                    && uri.getPath() != null && (uri.getPath().startsWith("/api/") || uri.getPath().equals("/android/version.json"))) return null;
                 return super.shouldInterceptRequest(view, request);
             }
         });

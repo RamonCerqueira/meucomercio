@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Eye,
@@ -38,6 +38,93 @@ type Props = {
   error: string;
   run: (body: unknown, path: string) => Promise<void>;
 };
+function AndroidDownload() {
+  const [local, setLocal] = useState<number | null>(null);
+  const [release, update] = useState<{
+    code: number;
+    version: string;
+    bytes: number;
+  }>();
+  const [failed, fail] = useState(false);
+  useEffect(() => {
+    setLocal(Number(document.documentElement.dataset.androidCode) || 0);
+    const controller = new AbortController();
+    function refresh() {
+      fetch("/android/version.json", {
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((v) => {
+          if (
+            v &&
+            Number.isSafeInteger(v.code) &&
+            typeof v.version === "string" &&
+            v.bytes > 0
+          )
+            update(v);
+        })
+        .catch(() => {});
+    }
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
+  if (local === null || (local && (!release || release.code <= local)))
+    return null;
+  return (
+    <div className="android-download">
+      {!local && (
+        <img
+          src="/android.svg"
+          width="112"
+          height="112"
+          alt="QR Code para baixar o Meu Comércio no Android"
+        />
+      )}
+      <div>
+        <strong>
+          {local ? "Atualização disponível" : "Meu Comércio no Android"}
+        </strong>
+        {!local && (
+          <p>Aponte a câmera do celular para o QR Code ou use o link abaixo.</p>
+        )}
+        <a
+          href="/android/MeuComercio.apk"
+          download="MeuComercio.apk"
+          onClick={async (e) => {
+            if (!local) return;
+            e.preventDefault();
+            try {
+              await (
+                window as any
+              ).Capacitor.Plugins.StorePrint.downloadUpdate();
+            } catch {
+              fail(true);
+            }
+          }}
+        >
+          <Download aria-hidden="true" />
+          {local ? "Atualizar aplicativo" : "Baixar APK"}
+          {release && (
+            <small>
+              v{release.version} ·{" "}
+              {(release.bytes / 1000000).toFixed(2).replace(".", ",")} MB
+            </small>
+          )}
+        </a>
+        {failed && (
+          <span role="alert">
+            Abra meucomercio.genioplay.com.br no navegador para baixar.
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
 export function Access({
   gate,
   busy,
@@ -216,30 +303,7 @@ export function Access({
               Voltar para lojas
             </button>
           )}
-          {!gate && (
-            <div className="android-download">
-              <img
-                src="/android-1.0.svg"
-                width="112"
-                height="112"
-                alt="QR Code para baixar o Meu Comércio no Android"
-              />
-              <div>
-                <strong>Meu Comércio no Android</strong>
-                <p>
-                  Aponte a câmera do celular para o QR Code ou use o link
-                  abaixo.
-                </p>
-                <a
-                  href="/android/MeuComercio-1.0.apk"
-                  download="MeuComercio-1.0.apk"
-                >
-                  <Download aria-hidden="true" />
-                  Baixar APK <small>v1.0 · 3,55 MB</small>
-                </a>
-              </div>
-            </div>
-          )}
+          {!gate && <AndroidDownload />}
         </form>
       </div>
     </main>

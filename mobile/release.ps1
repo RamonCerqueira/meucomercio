@@ -1,3 +1,4 @@
+param([Parameter(Mandatory)][int]$Code,[Parameter(Mandatory)][string]$Version)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 try {
@@ -9,32 +10,27 @@ $tool=Join-Path $env:JAVA_HOME 'bin\keytool.exe'
 $sign=Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\apksigner.bat'
 $out=Join-Path $PSScriptRoot '..\dist\MeuComercio.apk'
 function Test-Exit {if ($LASTEXITCODE -ne 0){throw "Falha na etapa de compilação ou assinatura ($LASTEXITCODE)"}}
-node prepare.mjs
+if(!(Test-Path $vault) -or !(Test-Path $key)){throw 'Recupere a chave original antes de publicar.'}
+node prepare.mjs $Code
 Test-Exit
 node node_modules/@capacitor/cli/bin/capacitor sync android
 Test-Exit
 Push-Location android
 try {
- & .\gradlew.bat --max-workers=2 :app:assembleRelease
+ & .\gradlew.bat --max-workers=2 :app:assembleRelease "-PmcCode=$Code" "-PmcVersion=$Version"
  Test-Exit
 } finally {Pop-Location}
-if (!(Test-Path $vault)){
- if(Test-Path $key){throw 'Recupere a senha da chave existente.'}
- $bytes=New-Object byte[] 32
- [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
- ConvertTo-SecureString ([Convert]::ToBase64String($bytes)) -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $vault
-}
 $protected=Get-Content -LiteralPath $vault | ConvertTo-SecureString
 try {
  $env:MC_KEY_PASS=[Net.NetworkCredential]::new('',$protected).Password
- if(!(Test-Path $key)){
- & $tool -genkeypair -storetype PKCS12 -keystore $key -storepass:env MC_KEY_PASS -keyalg RSA -keysize 3072 -validity 10000 -alias meucomercio -dname 'CN=Meu Comercio, O=GenioPlay, C=BR'
- Test-Exit
- }
  & $sign sign --ks $key --ks-pass env:MC_KEY_PASS --ks-key-alias meucomercio --out $out android/app/build/outputs/apk/release/app-release-unsigned.apk
  Test-Exit
 } finally {Remove-Item Env:\MC_KEY_PASS -ErrorAction SilentlyContinue}
-& $sign verify --verbose $out
+$cert=& $sign verify --print-certs $out
 Test-Exit
+if(!($cert -match 'certificate SHA-256 digest: 579af62c45d1526006a639efa752319669bde9caebfe97dbdbd8679f6a5f9478$')){throw 'Assinatura diferente da original'}
+$info=& (Join-Path $env:ANDROID_HOME 'build-tools\35.0.0\aapt.exe') dump badging $out
+Test-Exit
+if(!$info[0].Contains("name='br.com.genioplay.meucomercio' versionCode='$Code' versionName='$Version'")){throw 'Identificador ou versão divergente'}
 Get-FileHash -LiteralPath $out -Algorithm SHA256
 } finally {Pop-Location}
