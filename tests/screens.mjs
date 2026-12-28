@@ -160,6 +160,31 @@ try {
     }
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
     await page.getByText("Produto de teste", { exact: true }).waitFor();
+    const tool = page.locator("details.stock-tool");
+    await tool.locator("summary").first().click();
+    assert.ok(
+      await tool.getByRole("button", { name: "Inativar" }).isDisabled(),
+    );
+    await tool.getByRole("button", { name: "Editar" }).click();
+    await tool.getByLabel("Novo nome").fill("Material escolar");
+    page.once("dialog", (d) => d.accept());
+    await tool.getByText("Salvar nome").click();
+    await tool.getByText("Material escolar", { exact: true }).waitFor();
+    await tool.getByRole("button", { name: "Editar" }).click();
+    await tool.getByLabel("Novo nome").fill("Papelária");
+    page.once("dialog", (d) => d.accept());
+    await tool.getByText("Salvar nome").click();
+    await tool.getByText("Papelária", { exact: true }).waitFor();
+    await page.locator("nav div button").nth(3).click();
+    await tool.locator("summary").first().click();
+    await tool.getByLabel("Contado QA001").fill("2");
+    await tool.getByText("Revisar contagem").click();
+    await tool.getByText("100% de acurácia").waitFor();
+    await tool.getByLabel("Identificação da contagem").fill("Lote inicial");
+    page.once("dialog", (d) => d.accept());
+    await tool.getByText("Confirmar e ajustar estoque").click();
+    await tool.locator("summary").filter({ hasText: "Lote inicial" }).waitFor();
+    await page.locator("nav div button").nth(2).click();
     await page
       .getByLabel("Filtrar por categoria")
       .selectOption({ label: "Sem categoria" });

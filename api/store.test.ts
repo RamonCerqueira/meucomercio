@@ -84,6 +84,66 @@ test("Venda, estoque, concorrência e caixa", async () => {
       });
     assert.equal((await first()).category, "Papelária Escolar");
     assert.equal((await first()).unit, "FRASCO");
+    for (const field of ["category", "location", "unit"] as const) {
+      const original = (await first())[field];
+      const edit = {
+        kind: "Lista",
+        field,
+        original,
+        op: "Editar",
+        label: "Teste",
+      };
+      await assert.rejects(save(db, { ...edit, op: "Inativar" }), /vinculado/);
+      await save(db, edit);
+      const changed = (await first())[field];
+      assert.equal(changed, field === "unit" ? "TESTE" : "Teste");
+      await save(db, { ...edit, original: changed, label: original });
+    }
+    const toggle = {
+      kind: "Lista",
+      field: "unit",
+      op: "Inativar",
+      original: "CX",
+    };
+    await save(db, toggle);
+    await assert.rejects(save(db, { kind: "Unidade", label: "cx" }), /inativa/);
+    await assert.rejects(
+      save(db, { ...invalidProduct, unit: "CX" }),
+      /cadastrad/,
+    );
+    await save(db, { ...toggle, op: "Reativar" });
+    const count = {
+      kind: "Contagem",
+      label: "Conferência",
+      lines: ["A", "B"].map((sku, i) => ({
+        id: i + 1,
+        sku,
+        cost: 200,
+        category: "Papelária Escolar",
+        unit: "FRASCO",
+        location: "Prateleira A",
+        expected: 3,
+        q: i ? 4 : 0,
+      })),
+    };
+    await assert.rejects(
+      save(db, {
+        ...count,
+        lines: [count.lines[0], { ...count.lines[1], expected: 2 }],
+      }),
+      /Nenhum ajuste/,
+    );
+    assert.equal((await first()).stock, 3);
+    const counted = await save(db, count);
+    assert.deepEqual(
+      (counted.items as { delta: number }[]).map((l) => l.delta),
+      [-3, 1],
+    );
+    assert.equal((await first()).stock, 0);
+    await save(db, {
+      ...count,
+      lines: count.lines.map((l) => ({ ...l, expected: l.q, q: 3 })),
+    });
     const sale = {
       kind: "Venda",
       method: "Dinheiro",

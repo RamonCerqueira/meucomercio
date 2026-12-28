@@ -56,7 +56,8 @@ type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
 };
 import { Access, Team, type Gate, type Account } from "./access";
 import { list, enqueue, remove, type Ticket } from "./queue";
-import { choices, folded, keyOf, lists, type ListKey } from "../api/catalog";
+import { catalog, folded, keyOf, lists, type ListKey } from "../api/catalog";
+import { ManageLists, Counting } from "./inventory";
 type Choice = { value: string; label: string; search?: string };
 function PickList({
   name,
@@ -806,11 +807,11 @@ export default function Home() {
   const total =
     subtotal - discount - lines.reduce((n, p) => n + (rebates[p.id] || 0), 0);
   const dictionaries = (field: ListKey) =>
-    choices(
+    catalog(
       field,
-      entries.filter((e) => e.kind === lists[field]).map((e) => e.label),
+      entries,
       products.map((p) => p[field]),
-    );
+    ).active;
   const categoriesByKey = dictionaries("category");
   const listValues = (field: ListKey) =>
     Array.from(dictionaries(field).values()).sort((a, b) =>
@@ -1553,6 +1554,23 @@ export default function Home() {
                     </div>
                   )}
                 </div>
+                {data.me.admin && tab === 2 && (
+                  <ManageLists
+                    products={products}
+                    entries={entries}
+                    busy={busy}
+                    run={run}
+                  />
+                )}
+                {data.me.admin && tab === 3 && (
+                  <Counting
+                    products={products}
+                    entries={entries}
+                    users={data.users}
+                    busy={busy}
+                    run={run}
+                  />
+                )}
                 {visible.length > limit && (
                   <button className="ghost" onClick={() => expand(limit + 60)}>
                     Mostrar mais · {limit} de {visible.length} produtos
@@ -2180,7 +2198,9 @@ export default function Home() {
                           ? categoriesByKey
                           : dictionaries(k)
                         ).get(keyOf(k, item?.[k] || "")) ||
-                        (k === "unit" ? "UN" : "")
+                        (k === "unit"
+                          ? dictionaries("unit").get("un") || ""
+                          : "")
                       }
                     />
                   ))}

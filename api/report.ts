@@ -31,7 +31,7 @@ WITH bounds AS (
  sum(least(d-lo,hi-lo+1)*CASE
  WHEN kind IN ('Devolução','Estorno','Compra','Cadastro') THEN q
  WHEN kind IN ('Venda','Perda') THEN -q
- WHEN kind='Inventário' THEN delta ELSE 0 END) AS adjustment
+ WHEN kind IN ('Inventário','Contagem') THEN delta ELSE 0 END) AS adjustment
  FROM detail,bounds GROUP BY product
 ), weighted AS (
  SELECT *,sum(weight) OVER (PARTITION BY id ORDER BY idx) AS through,

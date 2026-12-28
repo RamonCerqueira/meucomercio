@@ -27,3 +27,36 @@ export function choices(field: ListKey, records: string[], previous: string[]) {
   }
   return map;
 }
+
+export function listKinds(field: ListKey) {
+  return ["", "Editar ", "Anterior ", "Inativar ", "Reativar "].map(
+    (prefix) => prefix + lists[field],
+  );
+}
+export function catalog(
+  field: ListKey,
+  events: { kind: string; label: string; id: number }[],
+  previous: string[],
+) {
+  const kinds = listKinds(field);
+  const active = choices(field, [], []),
+    inactive = new Map<string, string>();
+  for (const e of events
+    .filter((e) => kinds.includes(e.kind))
+    .sort((a, b) => a.id - b.id)) {
+    const key = keyOf(field, e.label);
+    active.delete(key);
+    inactive.delete(key);
+    if (e.kind === kinds[3]) inactive.set(key, e.label);
+    else if (e.kind !== kinds[2]) active.set(key, e.label);
+  }
+  for (const value of previous) {
+    const key = keyOf(field, value);
+    if (key && !inactive.has(key) && !active.has(key))
+      active.set(
+        key,
+        field === "unit" ? tidy(value).toUpperCase() : tidy(value),
+      );
+  }
+  return { active, inactive };
+}

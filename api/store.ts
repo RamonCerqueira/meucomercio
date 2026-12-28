@@ -1,5 +1,13 @@
 import { PrismaClient } from "@prisma/client";
-import { choices, folded, keyOf, lists, tidy, type ListKey } from "./catalog";
+import {
+  catalog,
+  listKinds,
+  folded,
+  keyOf,
+  lists,
+  tidy,
+  type ListKey,
+} from "./catalog";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { ForbiddenException } from "@nestjs/common";
@@ -23,6 +31,32 @@ const product = z.object({
 const method = z.enum(["Pix", "Dinheiro", "Débito", "Crédito"]);
 const due = z.iso.date();
 const action = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("Lista"),
+    field: z.enum(["category", "location", "unit"]),
+    op: z.enum(["Editar", "Inativar", "Reativar"]),
+    original: str,
+    label: str.optional(),
+  }),
+  z.object({
+    kind: z.literal("Contagem"),
+    label: str,
+    lines: z
+      .array(
+        z.object({
+          id: positive,
+          q: num,
+          expected: num,
+          unit: z.string(),
+          location: z.string(),
+          category: z.string(),
+          cost: num,
+          sku: str,
+        }),
+      )
+      .min(1)
+      .max(200),
+  }),
   z.object({
     kind: z.enum(["Categoria", "Unidade", "Localização"]),
     label: str,
@@ -162,8 +196,8 @@ export function save(
       const actor = await member(tx, identity);
       async function options(field: ListKey) {
         const records = await tx.entry.findMany({
-          where: { shop: identity.shop, kind: lists[field] },
-          select: { label: true },
+          where: { shop: identity.shop, kind: { in: listKinds(field) } },
+          select: { label: true, kind: true, id: true },
           orderBy: { id: "asc" },
         });
         const previous = await tx.product.findMany({
@@ -172,9 +206,9 @@ export function save(
           distinct: [field],
           orderBy: { name: "asc" },
         });
-        return choices(
+        return catalog(
           field,
-          records.map((r) => r.label),
+          records,
           previous.map((r) => r[field]),
         );
       }
@@ -206,7 +240,7 @@ export function save(
           return previous;
         }
       }
-      const kind = a.kind;
+      const kind = a.kind === "Lista" ? a.op + " " + lists[a.field] : a.kind;
       if (expectedOpening !== undefined && expectedOpening !== opening)
         throw new Invalid("Turno alterado. Confira a venda com o responsável.");
       if (
@@ -243,8 +277,108 @@ export function save(
         rebate?: number;
         category?: string;
         delta?: number;
+        location?: string;
+        unit?: string;
+        sku?: string;
       }[] = [];
-      if (a.kind === "Revisão") {
+      if (a.kind === "Lista") {
+        if (!actor.admin) throw new ForbiddenException();
+        const { field, op, original } = a,
+          key = keyOf(field, original);
+        const { active, inactive } = await options(field);
+        if ((op === "Reativar" ? inactive : active).get(key) !== original)
+          throw new Invalid("Lista alterada. Atualize a página.");
+        const linked = (
+          await tx.product.findMany({
+            where: { shop: identity.shop },
+            select: { id: true, category: true, unit: true, location: true },
+          })
+        ).filter((p) => keyOf(field, p[field]) === key);
+        label = original;
+        if (op === "Inativar" && linked.length)
+          throw new Invalid(
+            "Há " +
+              linked.length +
+              " produto(s) vinculado(s). Reclassifique antes de inativar.",
+          );
+        if (op === "Editar") {
+          label = tidy(a.label || "");
+          if (field === "unit") label = label.toUpperCase();
+          const next = keyOf(field, label);
+          if (
+            !next ||
+            label === original ||
+            label.length > 120 ||
+            (field === "category" && next === "sem categoria")
+          )
+            throw new Invalid("Escolha outro nome válido.");
+          if (next !== key && (active.has(next) || inactive.has(next)))
+            throw new Invalid(
+              "Nome já cadastrado, inclusive nas opções inativas.",
+            );
+          if (linked.length)
+            await tx.product.updateMany({
+              where: {
+                shop: identity.shop,
+                id: { in: linked.map((p) => p.id) },
+              },
+              data: { [field]: label },
+            });
+          // Preserve both names in the append-only ledger in the same transaction.
+          await tx.entry.create({
+            data: {
+              operator: identity.user,
+              kind: "Anterior " + lists[field],
+              label: original,
+              amount: 0,
+              margin: 0,
+              method: "",
+              items: [],
+            },
+          });
+        }
+      } else if (a.kind === "Contagem") {
+        if (!actor.admin) throw new ForbiddenException();
+        label = a.label;
+        const rows = await tx.product.findMany({
+          where: { shop: identity.shop, id: { in: a.lines.map((l) => l.id) } },
+        });
+        if (rows.length !== a.lines.length)
+          throw new Invalid("Produtos inválidos ou repetidos.");
+        for (const line of a.lines) {
+          const p = rows.find((p) => p.id === line.id)!;
+          if (
+            p.stock !== line.expected ||
+            p.unit !== line.unit ||
+            p.category !== line.category ||
+            p.location !== line.location ||
+            p.cost !== line.cost ||
+            p.sku !== line.sku
+          )
+            throw new Invalid(
+              p.name + " mudou. Nenhum ajuste aplicado. Atualize e reconte.",
+            );
+          const delta = line.q - p.stock;
+          if (delta)
+            await tx.product.update({
+              where: { id: p.id },
+              data: { stock: line.q },
+            });
+          const { id, name, sku, price, cost, category, location, unit } = p;
+          items.push({
+            id,
+            name,
+            sku,
+            price,
+            cost,
+            category,
+            location,
+            unit,
+            q: line.q,
+            delta,
+          });
+        }
+      } else if (a.kind === "Revisão") {
         label =
           "PDV offline · " +
           new Date(a.when).toLocaleString("pt-BR", {
@@ -322,7 +456,12 @@ export function save(
         const key = keyOf(field, label);
         if (!key || (field === "category" && key === "sem categoria"))
           throw new Invalid("Escolha um nome válido.");
-        if ((await options(field)).has(key))
+        const state = await options(field);
+        if (state.inactive.has(key))
+          throw new Invalid(
+            "Opção inativa. Solicite a reativação ao administrador.",
+          );
+        if (state.active.has(key))
           throw new Invalid(
             a.kind + " já cadastrada. Escolha a opção existente.",
           );
@@ -333,7 +472,7 @@ export function save(
             a[field] = "";
             continue;
           }
-          const name = (await options(field)).get(key);
+          const name = (await options(field)).active.get(key);
           if (!name)
             throw new Invalid(
               lists[field] + " não cadastrada. Confira as listas de Produtos.",

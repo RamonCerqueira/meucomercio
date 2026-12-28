@@ -1,4 +1,70 @@
 @import "tailwindcss";
+.stock-tool {
+  border: 1px solid #85999255;
+  border-radius: 14px;
+  padding: 14px;
+  margin: 12px 0 18px;
+  overflow-wrap: anywhere;
+}
+.stock-tool summary {
+  font-weight: 700;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 6px 0;
+}
+.stock-tool p,
+.stock-tool h4 {
+  font-size: 14px;
+  margin: 14px 0;
+}
+.stock-tool small {
+  display: block;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.stock-line,
+.stock-controls,
+.stock-metrics {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 0;
+}
+.stock-line {
+  border-bottom: 1px solid #85999244;
+}
+.stock-line > div,
+.stock-controls > label,
+.stock-controls > input,
+.stock-controls > select {
+  flex: 1 1 180px;
+  min-width: 0;
+  margin: 0;
+}
+.stock-tool .stock-line input {
+  width: 125px;
+}
+.stock-tool .stock-line button {
+  font-size: 13px;
+  padding: 8px 12px;
+}
+.stock-tool button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.stock-scroll {
+  max-height: 50vh;
+  overflow: auto;
+  margin: 10px 0;
+}
+.stock-metrics {
+  background: var(--tint);
+  padding: 14px;
+  border-radius: 10px;
+  gap: 16px;
+  font-size: 14px;
+}
 .catalog-tools {
   display: flex;
   align-items: center;
