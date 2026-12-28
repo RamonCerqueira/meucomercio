@@ -18,7 +18,12 @@ type Member = {
   active: boolean;
   posOnly: boolean;
 };
-export type Gate = { name: string; users: Member[]; seats: number };
+export type Gate = {
+  name: string;
+  users: Member[];
+  seats: number;
+  temporary?: boolean;
+};
 export type Account = {
   shop: {
     name: string;
@@ -133,7 +138,8 @@ export function Access({
   loading,
 }: { gate?: Gate; loading: boolean } & Props) {
   const [visible, reveal] = useState(false);
-  const setup = gate && !gate.users.length;
+  const temporary = gate?.temporary;
+  const setup = gate && !temporary && !gate.users.length;
   return (
     <main className="login">
       <div className="hero">
@@ -150,19 +156,19 @@ export function Access({
       </div>
       <div className="access">
         <form
-          key={gate ? "personal" : "store"}
+          key={temporary ? "temporary" : gate ? "personal" : "store"}
           onSubmit={(e) => {
             e.preventDefault();
             const f = Object.fromEntries(new FormData(e.currentTarget));
             localStorage.removeItem("storeCode");
             reveal(false);
             void run(
-              !gate
+              !gate || temporary
                 ? f
                 : setup
                   ? { ...f, setup: true }
                   : { ...f, id: Number(f.id) },
-              gate ? "enter" : "login",
+              temporary ? "activate" : gate ? "enter" : "login",
             );
           }}
         >
@@ -170,18 +176,24 @@ export function Access({
           <h2>
             {!gate
               ? "Boas-vindas!"
-              : setup
-                ? "Crie seu administrador"
-                : gate.name}
+              : temporary
+                ? "Defina a senha da loja"
+                : setup
+                  ? "Crie seu administrador"
+                  : gate.name}
           </h2>
           <p>
             {!gate
               ? "Abra sua loja para acessar a equipe."
-              : setup
-                ? "Este será o primeiro de " +
-                  gate.seats +
-                  " usuários da loja. Use uma senha pessoal diferente da senha da loja."
-                : "Escolha seu usuário e entre com a senha pessoal."}
+              : temporary
+                ? "A senha do Super Admin é provisória. Escolha uma nova senha para abrir " +
+                  gate.name +
+                  ". Depois, use uma senha pessoal para cada usuário."
+                : setup
+                  ? "Este será o primeiro de " +
+                    gate.seats +
+                    " usuários da loja. Use uma senha pessoal diferente da senha da loja."
+                  : "Escolha seu usuário e entre com a senha pessoal."}
           </p>
           {!gate ? (
             <label>
@@ -198,7 +210,7 @@ export function Access({
                 />
               </span>
             </label>
-          ) : setup ? (
+          ) : temporary ? null : setup ? (
             <label>
               Nome do administrador
               <input name="name" minLength={2} maxLength={60} required />
@@ -218,7 +230,11 @@ export function Access({
           )}
           <div className="password-field">
             <label htmlFor="login-password">
-              {gate ? "Senha pessoal" : "Senha da loja"}
+              {temporary
+                ? "Nova senha da loja"
+                : gate
+                  ? "Senha pessoal"
+                  : "Senha da loja"}
             </label>
             <div className="search">
               <LockKeyhole />
@@ -240,9 +256,13 @@ export function Access({
                 minLength={8}
                 maxLength={128}
                 required
-                autoComplete={setup ? "new-password" : "current-password"}
+                autoComplete={
+                  setup || temporary ? "new-password" : "current-password"
+                }
                 placeholder={
-                  setup ? "Pelo menos 8 caracteres" : "Digite sua senha"
+                  setup || temporary
+                    ? "Pelo menos 8 caracteres"
+                    : "Digite sua senha"
                 }
               />
               <button
@@ -256,9 +276,11 @@ export function Access({
               </button>
             </div>
           </div>
-          {setup && (
+          {(setup || temporary) && (
             <label>
-              Confirmar senha pessoal
+              {temporary
+                ? "Confirmar nova senha da loja"
+                : "Confirmar senha pessoal"}
               <input
                 type="password"
                 name="confirmation"
@@ -286,9 +308,11 @@ export function Access({
               ? "Conectando…"
               : !gate
                 ? "Abrir loja"
-                : setup
-                  ? "Criar administrador"
-                  : "Entrar na loja"}
+                : temporary
+                  ? "Salvar nova senha e continuar"
+                  : setup
+                    ? "Criar administrador"
+                    : "Entrar na loja"}
             <ArrowRight />
           </button>
           {gate && (
@@ -302,6 +326,15 @@ export function Access({
             >
               Voltar para lojas
             </button>
+          )}
+          {!gate && (
+            <details className="store-help">
+              <summary>Esqueci a senha da loja</summary>
+              <p>
+                Solicite uma senha provisória ao Super Admin da GenioPlay.
+                Informe o código da loja. Não envie sua senha atual.
+              </p>
+            </details>
           )}
           {!gate && <AndroidDownload />}
         </form>

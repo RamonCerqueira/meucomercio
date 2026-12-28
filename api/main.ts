@@ -13,7 +13,7 @@ import {
 } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { PrismaClient } from "@prisma/client";
-import { randomUUID } from "crypto";
+import { randomUUID, createHash } from "crypto";
 import { Invalid, save } from "./store";
 import { report } from "./report";
 import { ZodError } from "zod";
@@ -23,12 +23,18 @@ import {
   publicMember,
   publicShop,
   manage,
+  hash,
   verify,
   password,
 } from "./team";
 import { z } from "zod";
 import { HttpException } from "@nestjs/common";
-type Session = { shop: number; user: number; expires: number };
+type Session = {
+  shop: number;
+  user: number;
+  expires: number;
+  initial?: string;
+};
 import { shiftInfo } from "./store";
 const db = new PrismaClient(),
   sessions = new Map<string, Session>(),
@@ -47,11 +53,11 @@ function auth(r: any, pending = false) {
     throw new UnauthorizedException();
   return session;
 }
-function issue(r: any, res: any, shop: number, user = 0) {
+function issue(r: any, res: any, shop: number, user = 0, initial?: string) {
   sessions.delete(token(r));
   const id = randomUUID(),
     maxAge = user ? 43200000 : 300000;
-  sessions.set(id, { shop, user, expires: Date.now() + maxAge });
+  sessions.set(id, { shop, user, initial, expires: Date.now() + maxAge });
   res.cookie("loja", id, {
     httpOnly: true,
     sameSite: "strict",
@@ -146,17 +152,75 @@ class Store {
       )?.secret !== shop.secret
     )
       throw new UnauthorizedException();
+    if (shop.temporary) {
+      issue(r, res, shop.id, 0, shop.secret);
+      return { name: shop.name, users: [], seats: shop.seats, temporary: true };
+    }
     issue(r, res, shop.id);
     return { name: shop.name, users, seats: shop.seats };
+  }
+  @Post("activate") async activate(
+    @Req() r: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const session = auth(r, true);
+    if (session.user || !session.initial) throw new UnauthorizedException();
+    limit("activate:" + session.shop);
+    const input = password.safeParse(r.body.password);
+    if (
+      !input.success ||
+      !input.data.trim() ||
+      input.data !== r.body.confirmation
+    )
+      throw new BadRequestException(
+        "Confirme a nova senha com pelo menos 8 caracteres.",
+      );
+    if (await verify(input.data, session.initial))
+      throw new BadRequestException(
+        "Escolha uma senha diferente da provisória.",
+      );
+    const secret = await hash(input.data);
+    const shop = await db.shop.findUniqueOrThrow({
+      where: { id: session.shop },
+    });
+    allowed(shop);
+    const users = await db.member.findMany({
+      where: { shop: session.shop, active: true },
+      select: publicMember,
+      orderBy: { name: "asc" },
+    });
+    auth(r, true);
+    const changed = await db.shop.updateMany({
+      where: {
+        id: session.shop,
+        temporary: true,
+        secret: session.initial,
+        blocked: false,
+      },
+      data: {
+        secret,
+        temporary: false,
+        issued: createHash("sha256").update(session.initial).digest("hex"),
+      },
+    });
+    if (!changed.count) throw new UnauthorizedException();
+    for (const [k, v] of sessions)
+      if (v.shop === session.shop) sessions.delete(k);
+    issue(r, res, session.shop);
+    return { name: shop.name, seats: shop.seats, users };
   }
   @Post("enter") async enter(
     @Req() r: any,
     @Res({ passthrough: true }) res: any,
   ) {
     const session = auth(r, true);
-    if (session.user) throw new UnauthorizedException();
+    if (session.user || session.initial) throw new UnauthorizedException();
     const shop = session.shop;
-    allowed(await db.shop.findUniqueOrThrow({ where: { id: shop } }));
+    const currentShop = await db.shop.findUniqueOrThrow({
+      where: { id: shop },
+    });
+    if (currentShop.temporary) throw new UnauthorizedException();
+    allowed(currentShop);
     limit("enter:" + shop);
     try {
       let id: number;

@@ -53,7 +53,7 @@ export async function sync(
 ) {
   const shops = await db.shop.findMany({
     where: { document: { not: null } },
-    select: { id: true, code: true, name: true, secret: true },
+    select: { id: true, code: true, name: true, secret: true, issued: true },
   });
   const users = await db.member.groupBy({
     by: ["shop"],
@@ -62,7 +62,7 @@ export async function sync(
   });
   const stores = shops.map((s) => ({
     code: s.code,
-    applied: createHash("sha256").update(s.secret).digest("hex"),
+    applied: s.issued ?? createHash("sha256").update(s.secret).digest("hex"),
     name: s.name,
     users: users.find((x) => x.shop === s.id)?._count || 0,
   }));
@@ -83,17 +83,33 @@ export async function sync(
   const licenses = rows.parse(await response.json());
   for (const { name, code, setupHash, ...data } of licenses) {
     if (!data.document) continue;
+    const issued = setupHash
+      ? createHash("sha256").update(setupHash).digest("hex")
+      : null;
     if (!shops.some((s) => s.code === code)) {
       if (setupHash)
         await db.shop.create({
-          data: { ...data, code, name, secret: setupHash },
+          data: {
+            ...data,
+            code,
+            name,
+            secret: setupHash,
+            issued,
+            temporary: true,
+          },
         });
     } else {
       const existing = shops.find((s) => s.code === code)!;
-      const reset = setupHash && setupHash !== existing.secret;
+      const reset =
+        setupHash &&
+        issued !== existing.issued &&
+        setupHash !== existing.secret;
       await db.shop.update({
         where: { code },
-        data: { ...data, ...(reset ? { secret: setupHash } : {}) },
+        data: {
+          ...data,
+          ...(reset ? { secret: setupHash, issued, temporary: true } : {}),
+        },
       });
       if (reset || data.blocked) revoke(existing.id);
     }

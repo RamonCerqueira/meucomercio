@@ -66,6 +66,8 @@ model Entry {
 }
 
 model Shop {
+  temporary Boolean @default(false)
+  issued String?
   document String? @unique
   id       Int     @id @default(autoincrement())
   name     String

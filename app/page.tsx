@@ -57,90 +57,212 @@ type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
 import { Access, Team, type Gate, type Account } from "./access";
 import { list, enqueue, remove, type Ticket } from "./queue";
 import { choices, folded, keyOf, lists, type ListKey } from "../api/catalog";
+type Choice = { value: string; label: string; search?: string };
 function PickList({
   name,
   title,
   values,
   initial = "",
+  create,
 }: {
   name: string;
   title: string;
-  values: string[];
+  values: (string | Choice)[];
   initial?: string;
+  create?: (body: unknown, path: string, done: (row: Entry) => void) => void;
 }) {
-  const [term, search] = useState(""),
-    [selected, select] = useState(initial);
-  const matches = values.filter((v) => folded(v).includes(folded(term)));
+  const options = values.map((v) =>
+    typeof v === "string" ? { value: v, label: v, search: "" } : v,
+  );
+  const [selected, select] = useState(initial),
+    [term, search] = useState(""),
+    [expanded, expand] = useState(false),
+    [index, highlight] = useState(0),
+    [adding, add] = useState(false),
+    [draft, edit] = useState(""),
+    [phone, dial] = useState(""),
+    [credit, limit] = useState("");
+  const chosen = options.find((o) => o.value === selected);
+  const matches = options
+    .filter((o) =>
+      folded(o.label + " " + (o.search || "")).includes(folded(term)),
+    )
+    .slice(0, 30);
+  function choose(value: string) {
+    select(value);
+    search("");
+    expand(false);
+    highlight(0);
+  }
+  const id = "choices-" + name,
+    contact = title === "Cliente" || title === "Fornecedor";
+  function save() {
+    if (!draft.trim() || !create) return;
+    create(
+      contact
+        ? {
+            kind: title,
+            name: draft.trim(),
+            phone: phone.trim(),
+            credit: cents(credit.replace(",", ".") || "0"),
+          }
+        : { kind: title, label: draft.trim() },
+      "store",
+      (row) => {
+        choose(name === "contact" ? String(row.contact) : row.label);
+        add(false);
+        edit("");
+        dial("");
+        limit("");
+      },
+    );
+  }
   return (
-    <div className="pick-list">
-      <label>
-        {title}
-        <select
-          name={name}
-          value={selected}
-          required={name === "unit" || !!term}
-          onChange={(e) => {
-            select(e.target.value);
-            search("");
+    <div
+      className="pick-list"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) expand(false);
+      }}
+    >
+      <input type="hidden" name={name} value={chosen?.value || ""} />
+      <label htmlFor={id + "-field"}>{title}</label>
+      <input
+        id={id + "-field"}
+        role="combobox"
+        autoComplete="off"
+        aria-label={"Pesquisar " + title.toLowerCase()}
+        aria-controls={id}
+        aria-expanded={expanded}
+        aria-autocomplete="list"
+        aria-activedescendant={
+          expanded && matches[index] ? id + index : undefined
+        }
+        placeholder={"Pesquisar " + title.toLowerCase()}
+        value={chosen?.label ?? term}
+        required={name === "unit" || title === "Cliente" || title === "Produto"}
+        ref={(el) => {
+          el?.setCustomValidity(
+            adding
+              ? "Salve ou cancele o cadastro."
+              : term
+                ? "Selecione uma opção da lista."
+                : "",
+          );
+        }}
+        onFocus={(e) => {
+          expand(true);
+          e.target.select();
+        }}
+        onClick={() => expand(true)}
+        onChange={(e) => {
+          select("");
+          search(e.target.value);
+          expand(true);
+          highlight(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && expanded) {
+            e.stopPropagation();
+            expand(false);
+          }
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            expand(true);
+            const next = Math.max(
+              0,
+              Math.min(
+                matches.length - 1,
+                index + (e.key === "ArrowDown" ? 1 : -1),
+              ),
+            );
+            highlight(next);
+            document
+              .getElementById(id + next)
+              ?.scrollIntoView({ block: "nearest" });
+          }
+          if (e.key === "Enter" && expanded) {
+            e.preventDefault();
+            if (matches[index]) choose(matches[index].value);
+          }
+        }}
+      />
+      {expanded && (
+        <div role="listbox" id={id} className="pick-results">
+          {matches.map((v, i) => (
+            <button
+              type="button"
+              role="option"
+              id={id + i}
+              aria-selected={i === index}
+              className="ghost"
+              key={v.value}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(v.value)}
+            >
+              {v.label}
+            </button>
+          ))}
+          {!matches.length && <small>Nenhum resultado</small>}
+        </div>
+      )}
+      {create && !adding && (
+        <button
+          type="button"
+          className="quick-link"
+          onClick={() => {
+            edit(term);
+            add(true);
+            expand(false);
           }}
         >
-          <option value="">
-            {name === "unit"
-              ? "Escolha a unidade"
-              : "Sem " + title.toLowerCase()}
-          </option>
-          {values.map((v) => (
-            <option key={v}>{v}</option>
-          ))}
-        </select>
-      </label>
-      {values.length > 0 && (
-        <details>
-          <summary>Pesquisar {title.toLowerCase()}</summary>
-          <input
-            type="search"
-            aria-label={"Pesquisar " + title.toLowerCase()}
-            placeholder="Digite parte do nome"
-            value={term}
-            onChange={(e) => {
-              search(e.target.value);
-              select("");
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                if (matches.length === 1) {
-                  select(matches[0]);
-                  search("");
-                  e.currentTarget.closest("details")!.open = false;
-                }
-              }
-            }}
-          />
-          <div className="pick-results">
-            {matches.map((v) => (
-              <button
-                type="button"
-                className="ghost"
-                key={v}
-                onClick={(e) => {
-                  select(v);
-                  search("");
-                  e.currentTarget.closest("details")!.open = false;
-                }}
-              >
-                {v}
-              </button>
-            ))}
-            {!matches.length && <small>Nenhuma opção encontrada.</small>}
-          </div>
-        </details>
+          + {title}
+        </button>
       )}
-      {!values.length && (
-        <small>
-          Cadastre em{" "}
-          {name === "supplier" ? "Fornecedores" : "Produtos → Listas"}.
-        </small>
+      {adding && (
+        <div
+          className="quick-create"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              save();
+            }
+          }}
+        >
+          <label>
+            Nome · {title}
+            <input
+              autoFocus
+              value={draft}
+              onChange={(e) => edit(e.target.value)}
+            />
+          </label>
+          {contact && (
+            <label>
+              Telefone
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => dial(e.target.value)}
+              />
+            </label>
+          )}
+          {title === "Cliente" && (
+            <label>
+              Limite (R$)
+              <input
+                inputMode="decimal"
+                value={credit}
+                onChange={(e) => limit(e.target.value)}
+              />
+            </label>
+          )}
+          <button type="button" disabled={!draft.trim()} onClick={save}>
+            Salvar {title.toLowerCase()}
+          </button>
+          <button type="button" className="ghost" onClick={() => add(false)}>
+            Cancelar
+          </button>
+        </div>
       )}
     </div>
   );
@@ -334,7 +456,11 @@ export default function Home() {
     await run();
     if (message) err(message);
   }
-  async function run(body?: unknown, path = "store") {
+  async function run(
+    body?: unknown,
+    path = "store",
+    done?: (row: Entry) => void,
+  ) {
     if (busy || writing.current) return;
     writing.current = !!body;
     lock(true);
@@ -354,6 +480,7 @@ export default function Home() {
           headers["Idempotency-Key"] = pendingOperation.current.key;
           if (data && !navigator.onLine) {
             if (
+              done ||
               modal !== "Venda" ||
               method !== "Dinheiro" ||
               second ||
@@ -419,7 +546,7 @@ export default function Home() {
               ? (await r.json()).message
               : "Falha ao salvar. Confira o histórico.",
           );
-        if (path === "login") {
+        if (path === "login" || path === "activate") {
           unlock(await r.json());
           return;
         }
@@ -428,9 +555,10 @@ export default function Home() {
         if (path === "store") {
           const saved = await r.json();
           pendingOperation.current = undefined;
-          open("");
+          if (done) done(saved);
+          else open("");
           tell("Registro salvo.");
-          if (modal === "Venda") {
+          if (!done && modal === "Venda") {
             change({});
             select(saved);
             open("Comprovante");
@@ -800,6 +928,7 @@ export default function Home() {
       <input
         placeholder="Buscar produto ou código de barras"
         aria-label="Buscar produto"
+        list="suggestions"
         value={query}
         onChange={(e) => search(e.target.value)}
         onKeyDown={(e) => {
@@ -814,6 +943,13 @@ export default function Home() {
           }
         }}
       />
+      <datalist id="suggestions">
+        {visible.slice(0, 25).map((p) => (
+          <option key={p.id} value={p.name}>
+            {p.sku}
+          </option>
+        ))}
+      </datalist>
     </div>
   );
   const newProduct = !restricted && (
@@ -1245,7 +1381,7 @@ export default function Home() {
                   </button>
                 </>
               )}
-              {[1, 2, 3].includes(tab) && newProduct}
+              {[1, 2, 3, 4].includes(tab) && newProduct}
               {tab === 4 && (
                 <button onClick={() => nav(3)}>
                   <Plus />
@@ -1404,20 +1540,17 @@ export default function Home() {
                     </select>
                   </label>
                   {tab === 2 && !restricted && (
-                    <details>
-                      <summary>Listas</summary>
-                      <div className="actions">
-                        {Object.values(lists).map((k) => (
-                          <button
-                            className="ghost"
-                            key={k}
-                            onClick={() => show(k)}
-                          >
-                            + {k}
-                          </button>
-                        ))}
-                      </div>
-                    </details>
+                    <div className="actions">
+                      {Object.values(lists).map((k) => (
+                        <button
+                          className="ghost"
+                          key={k}
+                          onClick={() => show(k)}
+                        >
+                          + {k}
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </div>
                 {visible.length > limit && (
@@ -1814,20 +1947,46 @@ export default function Home() {
                 {!(tab === 7 ? clients : suppliers).length && (
                   <p>Nenhum cadastro ainda.</p>
                 )}
-                {(tab === 7 ? clients : suppliers).map((c) => (
-                  <button
-                    className="plain alert"
-                    key={c.id}
-                    onClick={() => view(c)}
-                  >
-                    <span>
-                      {c.name}
-                      <small>{c.phone}</small>
-                    </span>
-                    <b>{tab === 7 ? money(debt(c.id)) : "Ver compras"}</b>
-                    <ChevronRight />
-                  </button>
-                ))}
+                <label>
+                  {tab === 7 ? "Buscar cliente" : "Buscar fornecedor"}
+                  <input
+                    type="search"
+                    list="contact-options"
+                    placeholder="Nome ou telefone"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                </label>
+                <datalist id="contact-options">
+                  {(tab === 7 ? clients : suppliers)
+                    .filter((c) =>
+                      folded(c.name + " " + c.phone).includes(folded(query)),
+                    )
+                    .slice(0, 25)
+                    .map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.phone}
+                      </option>
+                    ))}
+                </datalist>
+                {(tab === 7 ? clients : suppliers)
+                  .filter((c) =>
+                    folded(c.name + " " + c.phone).includes(folded(query)),
+                  )
+                  .map((c) => (
+                    <button
+                      className="plain alert"
+                      key={c.id}
+                      onClick={() => view(c)}
+                    >
+                      <span>
+                        {c.name}
+                        <small>{c.phone}</small>
+                      </span>
+                      <b>{tab === 7 ? money(debt(c.id)) : "Ver compras"}</b>
+                      <ChevronRight />
+                    </button>
+                  ))}
               </section>
               {person && (
                 <section>
@@ -2011,6 +2170,7 @@ export default function Home() {
                   )}
                   {(["category", "unit", "location"] as const).map((k) => (
                     <PickList
+                      create={run}
                       key={k}
                       name={k}
                       title={lists[k]}
@@ -2052,6 +2212,7 @@ export default function Home() {
                   )}
                 </div>
                 <PickList
+                  create={run}
                   key={"supplier-" + (item?.id || 0)}
                   name="supplier"
                   title="Fornecedor"
@@ -2153,18 +2314,22 @@ export default function Home() {
                 </h3>
                 {method === "Fiado" && (
                   <>
-                    <label>
-                      Cliente
-                      <select required name="contact">
-                        <option value="">Escolha um cliente</option>
-                        {clients.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name} · {money(c.credit - debt(c.id))}{" "}
-                            disponíveis
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <PickList
+                      create={run}
+                      name="contact"
+                      title="Cliente"
+                      values={clients.map((c) => ({
+                        value: String(c.id),
+                        label:
+                          c.name +
+                          " · #" +
+                          c.id +
+                          " · " +
+                          money(c.credit - debt(c.id)) +
+                          " disponíveis",
+                        search: c.phone,
+                      }))}
+                    />
                     {field("due", "Vencimento", undefined, "date")}
                   </>
                 )}
@@ -2210,22 +2375,20 @@ export default function Home() {
               <>
                 {modal === "Compra" ? (
                   <>
-                    <label>
-                      Fornecedor
-                      <select
-                        name="contact"
-                        defaultValue={
-                          suppliers.find((c) => c.name === item?.supplier)?.id
-                        }
-                      >
-                        <option value="">Compra avulsa</option>
-                        {suppliers.map((c) => (
-                          <option value={c.id} key={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <PickList
+                      create={run}
+                      name="contact"
+                      title="Fornecedor"
+                      initial={String(
+                        suppliers.find((c) => c.name === item?.supplier)?.id ||
+                          "",
+                      )}
+                      values={suppliers.map((c) => ({
+                        value: String(c.id),
+                        label: c.name,
+                        search: c.phone,
+                      }))}
+                    />
                     {field(
                       "cost",
                       "Custo unitário (R$)",
@@ -2236,20 +2399,17 @@ export default function Home() {
                     {extras.map((k) => (
                       <fieldset key={k}>
                         <legend>Outro produto</legend>
-                        <select
-                          aria-label="Produto"
-                          required
+                        <PickList
                           name={"product" + k}
-                        >
-                          <option value="">Selecione</option>
-                          {products
+                          title="Produto"
+                          values={products
                             .filter((p) => p.id !== item?.id)
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
-                            ))}
-                        </select>
+                            .map((p) => ({
+                              value: String(p.id),
+                              label: p.name + " · " + p.sku,
+                              search: p.barcode || "",
+                            }))}
+                        />
                         <label>
                           Custo unitário (R$)
                           <input

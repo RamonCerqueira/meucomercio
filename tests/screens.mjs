@@ -63,6 +63,16 @@ try {
   await page.locator("input[name=password]").fill(process.env.STORE_PASSWORD);
   await page.screenshot({ path: "dist/login.png" });
   await page.getByText("Abrir loja").click();
+  if (process.env.TEST_API === "isolated") {
+    await page.getByText("Salvar nova senha e continuar").waitFor();
+    await page
+      .locator("input[name=password]")
+      .fill(process.env.NEW_STORE_PASSWORD);
+    await page
+      .locator("input[name=confirmation]")
+      .fill(process.env.NEW_STORE_PASSWORD);
+    await page.getByText("Salvar nova senha e continuar").click();
+  }
   await page.locator("input[name=name],select[name=id]").first().waitFor();
   if (process.env.TEST_API === "isolated") {
     await page.locator("input[name=name]").fill("Dono");
@@ -99,7 +109,7 @@ try {
     await page.screenshot({ path: "dist/equipe.png", fullPage: true });
     await page.waitForLoadState("networkidle");
     await page.locator("nav div button").nth(2).click();
-    await page.getByText("Listas", { exact: true }).click();
+
     await page
       .getByRole("button", { name: "+ Categoria", exact: true })
       .click();
@@ -111,13 +121,28 @@ try {
       .locator("option", { hasText: "Papelária" })
       .waitFor({ state: "attached" });
     await page.getByRole("button", { name: "Novo produto" }).first().click();
-    await page.getByText("Pesquisar categoria", { exact: true }).click();
+
     await page
-      .getByRole("searchbox", { name: "Pesquisar categoria" })
+      .getByRole("combobox", { name: "Pesquisar categoria" })
       .fill("papelaria");
-    await page.getByRole("button", { name: "Papelária", exact: true }).click();
+    await page.getByRole("option", { name: "Papelária", exact: true }).click();
     assert.equal(
-      await page.locator("select[name=category]").inputValue(),
+      await page.locator("input[name=category]").inputValue(),
+      "Papelária",
+    );
+    await page
+      .locator(".pick-list")
+      .getByText("+ Localização", { exact: true })
+      .click();
+    await page.getByLabel("Nome · Localização").fill("Prateleira A");
+    await page.getByText("Salvar localização", { exact: true }).click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("input[name=location]")?.value ===
+        "Prateleira A",
+    );
+    assert.equal(
+      await page.locator("input[name=category]").inputValue(),
       "Papelária",
     );
     for (const [key, value] of Object.entries({
@@ -223,7 +248,9 @@ try {
     await page.waitForLoadState("networkidle");
     await page.getByRole("button", { name: "Sair da loja" }).click();
     await page.locator("input[name=code]").fill(process.env.TEST_STORE_CODE);
-    await page.locator("input[name=password]").fill(process.env.STORE_PASSWORD);
+    await page
+      .locator("input[name=password]")
+      .fill(process.env.NEW_STORE_PASSWORD);
     await page.getByText("Abrir loja").click();
     await page.locator("select[name=id]").selectOption({ label: "Equipe" });
     await page

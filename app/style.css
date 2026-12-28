@@ -1007,3 +1007,39 @@ section p + h3 {
     border: none;
   }
 }
+
+.pick-list .quick-link {
+  display: block;
+  background: transparent;
+  color: var(--accent);
+  padding: 5px 0;
+  font-size: 13px;
+  min-height: 34px;
+  border: 0;
+  box-shadow: none;
+}
+.pick-list .quick-create {
+  display: grid;
+  gap: 8px;
+  background: var(--tint);
+  border-radius: 10px;
+  padding: 10px;
+}
+.pick-list .pick-results {
+  display: grid;
+  gap: 3px;
+  padding: 4px;
+}
+.pick-results button[aria-selected="true"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.catalog-tools .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.store-help {
+  font-size: 13px;
+  margin-top: 16px;
+}

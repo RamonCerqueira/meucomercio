@@ -17,6 +17,7 @@ try {
     "004_billing",
     "005_document",
     "006_checkout",
+    "007_first_access",
   ]) {
     for (const sql of readFileSync(
       "prisma/migrations/" + m + "/migration.sql",
@@ -32,6 +33,7 @@ try {
     TEST_STORE_CODE: "12.345.678/0001-95",
     DATABASE_URL: url.href,
     STORE_PASSWORD: randomUUID(),
+    NEW_STORE_PASSWORD: randomUUID(),
     TEST_USER_PASSWORD: randomUUID(),
     TEST_API: "isolated",
   };
