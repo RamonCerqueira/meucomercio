@@ -928,7 +928,11 @@ export default function Home() {
           onClick={() => toggle(false)}
         />
       )}
-      <nav className={menu ? "shown" : ""}>
+      <nav
+        id="main-nav"
+        aria-label="Módulos da loja"
+        className={menu ? "shown" : ""}
+      >
         {brand}
         {tabs.map((t, i) => {
           if (restricted && i !== 1) return null;
@@ -946,6 +950,7 @@ export default function Home() {
               )}
               <button
                 className={tab === i ? "current" : ""}
+                aria-current={tab === i ? "page" : undefined}
                 onClick={() => nav(i)}
               >
                 <Icon />
@@ -969,6 +974,8 @@ export default function Home() {
           <button
             className="plain mobile"
             aria-label="Menu"
+            aria-expanded={menu}
+            aria-controls="main-nav"
             onClick={() => toggle(true)}
           >
             <Menu />
@@ -1687,7 +1694,11 @@ export default function Home() {
                 <section>
                   <div className="row">
                     <h3>{person.name}</h3>
-                    <button className="plain" onClick={() => view(undefined)}>
+                    <button
+                      aria-label="Fechar detalhes do contato"
+                      className="plain"
+                      onClick={() => view(undefined)}
+                    >
                       <X />
                     </button>
                   </div>

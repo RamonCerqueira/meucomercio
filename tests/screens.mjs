@@ -11,6 +11,26 @@ try {
     deviceScaleFactor: 0.65,
   });
   const errors = [];
+  async function audit(name) {
+    if (!process.env.AXE_PATH) return;
+    if (!(await page.evaluate(() => !!window.axe)))
+      await page.addScriptTag({ path: process.env.AXE_PATH });
+    const result = await page.evaluate(async () =>
+      (
+        await window.axe.run({
+          runOnly: {
+            type: "tag",
+            values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"],
+          },
+        })
+      ).violations.map((v) => [
+        v.id,
+        v.nodes.length,
+        v.nodes.slice(0, 3).map((n) => n.target.join(" ")),
+      ]),
+    );
+    console.log("AUDIT", name, JSON.stringify(result));
+  }
   let lostReceipt = false;
   page.on("pageerror", (e) => errors.push(e.message));
   if (process.env.TEST_API === "isolated")
@@ -34,6 +54,7 @@ try {
     });
   await page.goto("http://127.0.0.1:4311");
   await page.getByText("Abrir loja").waitFor();
+  await audit("login");
   await page
     .locator("input[name=code]")
     .fill(process.env.TEST_STORE_CODE || "meucomercio");
@@ -137,6 +158,7 @@ try {
           await page.getByText(/giro 30\.00×/).waitFor();
       }
       await page.waitForTimeout(150);
+      if (width === 1440) await audit(i);
       if (width === 390 && i === 0)
         await page.screenshot({ path: "dist/mobile.png", fullPage: true });
       if (i === 1) {

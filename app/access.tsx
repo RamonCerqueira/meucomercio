@@ -4,6 +4,8 @@ import {
   Eye,
   EyeOff,
   LockKeyhole,
+  IdCard,
+  Download,
   UserPlus,
   Users,
   KeyRound,
@@ -97,12 +99,17 @@ export function Access({
           {!gate ? (
             <label>
               CPF ou CNPJ do contratante
-              <input
-                name="code"
-                placeholder="CPF ou CNPJ da loja"
-                required
-                autoComplete="off"
-              />
+              <span className="search">
+                <IdCard aria-hidden="true" />
+                <input
+                  name="code"
+                  placeholder="Digite o CPF ou CNPJ"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  required
+                  autoComplete="username"
+                />
+              </span>
             </label>
           ) : setup ? (
             <label>
@@ -122,12 +129,26 @@ export function Access({
               </select>
             </label>
           )}
-          <label>
-            {gate ? "Senha pessoal" : "Senha da loja"}
+          <div className="password-field">
+            <label htmlFor="login-password">
+              {gate ? "Senha pessoal" : "Senha da loja"}
+            </label>
             <div className="search">
               <LockKeyhole />
               <input
                 name="password"
+                id="login-password"
+                onInput={(e) => {
+                  const confirm = e.currentTarget.form?.elements.namedItem(
+                    "confirmation",
+                  ) as HTMLInputElement | null;
+                  if (confirm)
+                    confirm.setCustomValidity(
+                      confirm.value && confirm.value !== e.currentTarget.value
+                        ? "As senhas precisam coincidir."
+                        : "",
+                    );
+                }}
                 type={visible ? "text" : "password"}
                 minLength={8}
                 maxLength={128}
@@ -140,13 +161,14 @@ export function Access({
               <button
                 type="button"
                 className="plain"
-                aria-label="Mostrar ou ocultar senha"
+                aria-label={visible ? "Ocultar senha" : "Mostrar senha"}
+                aria-controls="login-password"
                 onClick={() => reveal(!visible)}
               >
                 {visible ? <EyeOff /> : <Eye />}
               </button>
             </div>
-          </label>
+          </div>
           {setup && (
             <label>
               Confirmar senha pessoal
@@ -186,10 +208,37 @@ export function Access({
             <button
               type="button"
               className="plain wide"
-              onClick={() => run({}, "logout")}
+              onClick={() => {
+                reveal(false);
+                void run({}, "logout");
+              }}
             >
               Voltar para lojas
             </button>
+          )}
+          {!gate && (
+            <div className="android-download">
+              <img
+                src="/android-1.0.svg"
+                width="112"
+                height="112"
+                alt="QR Code para baixar o Meu Comércio no Android"
+              />
+              <div>
+                <strong>Meu Comércio no Android</strong>
+                <p>
+                  Aponte a câmera do celular para o QR Code ou use o link
+                  abaixo.
+                </p>
+                <a
+                  href="/android/MeuComercio-1.0.apk"
+                  download="MeuComercio-1.0.apk"
+                >
+                  <Download aria-hidden="true" />
+                  Baixar APK <small>v1.0 · 3,55 MB</small>
+                </a>
+              </div>
+            </div>
           )}
         </form>
       </div>
