@@ -125,7 +125,10 @@ try {
     await page
       .getByRole("combobox", { name: "Pesquisar categoria" })
       .fill("papelaria");
-    await page.getByRole("option", { name: "Papelária", exact: true }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("option", { name: "Papelária", exact: true })
+      .click();
     assert.equal(
       await page.locator("input[name=category]").inputValue(),
       "Papelária",
