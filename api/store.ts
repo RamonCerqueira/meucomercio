@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { choices, folded, keyOf, lists, tidy, type ListKey } from "./catalog";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { ForbiddenException } from "@nestjs/common";
@@ -22,6 +23,10 @@ const product = z.object({
 const method = z.enum(["Pix", "Dinheiro", "Débito", "Crédito"]);
 const due = z.iso.date();
 const action = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.enum(["Categoria", "Unidade", "Localização"]),
+    label: str,
+  }),
   product.extend({ kind: z.literal("Cadastro"), stock: num }),
   product.extend({ kind: z.literal("Edição"), id: positive }),
   z.object({
@@ -155,6 +160,24 @@ export function save(
       await scope(tx, identity.shop);
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(4312,${identity.shop}::int)`;
       const actor = await member(tx, identity);
+      async function options(field: ListKey) {
+        const records = await tx.entry.findMany({
+          where: { shop: identity.shop, kind: lists[field] },
+          select: { label: true },
+          orderBy: { id: "asc" },
+        });
+        const previous = await tx.product.findMany({
+          where: { shop: identity.shop },
+          select: { [field]: true },
+          distinct: [field],
+          orderBy: { name: "asc" },
+        });
+        return choices(
+          field,
+          records.map((r) => r.label),
+          previous.map((r) => r[field]),
+        );
+      }
       const shiftState = await shiftInfo(tx, actor.id);
       const { strict, opening, start } = shiftState;
       if (
@@ -284,7 +307,57 @@ export function save(
             "Feche todos os caixas antes de mudar o controle de turnos.",
           );
         label = a.enabled ? "Por operador" : "Compartilhado";
+      } else if (
+        a.kind === "Categoria" ||
+        a.kind === "Unidade" ||
+        a.kind === "Localização"
+      ) {
+        const field =
+          a.kind === "Categoria"
+            ? "category"
+            : a.kind === "Unidade"
+              ? "unit"
+              : "location";
+        label = field === "unit" ? tidy(a.label).toUpperCase() : tidy(a.label);
+        const key = keyOf(field, label);
+        if (!key || (field === "category" && key === "sem categoria"))
+          throw new Invalid("Escolha um nome válido.");
+        if ((await options(field)).has(key))
+          throw new Invalid(
+            a.kind + " já cadastrada. Escolha a opção existente.",
+          );
       } else if (a.kind === "Cadastro" || a.kind === "Edição") {
+        for (const field of Object.keys(lists) as ListKey[]) {
+          const key = keyOf(field, a[field]);
+          if (!key && field !== "unit") {
+            a[field] = "";
+            continue;
+          }
+          const name = (await options(field)).get(key);
+          if (!name)
+            throw new Invalid(
+              lists[field] + " não cadastrada. Confira as listas de Produtos.",
+            );
+          a[field] = name;
+        }
+        if (
+          a.supplier &&
+          !(await tx.contact.findFirst({
+            where: {
+              shop: identity.shop,
+              kind: "Fornecedor",
+              name: a.supplier,
+            },
+          }))
+        ) {
+          if (
+            a.kind !== "Edição" ||
+            !(await tx.product.findFirst({
+              where: { id: a.id, supplier: a.supplier },
+            }))
+          )
+            throw new Invalid("Selecione um fornecedor cadastrado.");
+        }
         const codes = [a.sku, a.barcode].filter(Boolean);
         if (
           await tx.product.findFirst({
@@ -297,6 +370,15 @@ export function save(
           throw new Invalid("Código já cadastrado.");
       }
       if (a.kind === "Cliente" || a.kind === "Fornecedor") {
+        if (a.kind === "Fornecedor") {
+          a.name = tidy(a.name);
+          const existing = await tx.contact.findMany({
+            where: { kind: "Fornecedor", shop: identity.shop },
+            select: { name: true },
+          });
+          if (existing.some((c) => folded(c.name) === folded(a.name)))
+            throw new Invalid("Fornecedor já cadastrado.");
+        }
         const c = await tx.contact.create({ data: a });
         contact = c.id;
         label = c.name;

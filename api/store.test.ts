@@ -43,16 +43,46 @@ test("Venda, estoque, concorrência e caixa", async () => {
         await scope(tx, 1);
         return tx.product.findUniqueOrThrow({ where: { id: 1 } });
       });
+    await save(db, { kind: "Categoria", label: "  Papelária   Escolar " });
+    await assert.rejects(
+      save(db, { kind: "Categoria", label: "PAPELARIA escolar" }),
+      /já cadastrada/,
+    );
+    await save(db, { kind: "Localização", label: "Prateleira A" });
+    await save(db, { kind: "Unidade", label: "Frasco" });
+    await assert.rejects(
+      save(db, { kind: "Unidade", label: "Unidade" }),
+      /já cadastrada/,
+    );
+    const invalidProduct = {
+      kind: "Cadastro",
+      sku: "erro",
+      name: "Inválido",
+      stock: 1,
+      minimum: 0,
+      cost: 1,
+      price: 2,
+    };
+    for (const k of ["location", "category", "unit", "supplier"])
+      await assert.rejects(
+        save(db, { ...invalidProduct, [k]: "Inexistente" }),
+        /cadastrad/,
+      );
     for (const sku of ["A", "B"])
       await save(db, {
         kind: "Cadastro",
         sku,
         name: sku,
+        category: "papelaria escolar",
+        location: "prateleira a",
+        unit: "frasco",
         cost: 200,
         price: 350,
         stock: 3,
         minimum: 1,
       });
+    assert.equal((await first()).category, "Papelária Escolar");
+    assert.equal((await first()).unit, "FRASCO");
     const sale = {
       kind: "Venda",
       method: "Dinheiro",
@@ -147,6 +177,10 @@ test("Venda, estoque, concorrência e caixa", async () => {
       true,
     );
     const tenant = { shop: other.id, user: admin.id };
+    await assert.rejects(
+      persist(db, { ...invalidProduct, category: "Papelária Escolar" }, tenant),
+      /não cadastrada/,
+    );
     await persist(
       db,
       {
@@ -201,6 +235,10 @@ test("Venda, estoque, concorrência e caixa", async () => {
       manage(db, identity, { action: "add", name, password: "teste-equipe" });
     const employee = await add("Caixa");
     const cashier = { shop: 1, user: employee.id };
+    await assert.rejects(
+      persist(db, { kind: "Categoria", label: "Restrita" }, cashier),
+      /restrito/,
+    );
     const key = randomUUID();
     const responses = await Promise.all([
       persist(db, sale, cashier, key),

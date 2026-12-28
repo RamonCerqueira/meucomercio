@@ -1,4 +1,46 @@
 @import "tailwindcss";
+.catalog-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 8px 0 16px;
+}
+.catalog-tools label {
+  width: min(100%, 330px);
+  margin: 0;
+}
+.catalog-tools summary,
+.pick-list summary {
+  color: var(--accent);
+  font-size: 13px;
+  padding-block: 6px;
+}
+.pick-list {
+  min-width: 0;
+}
+.pick-list label {
+  margin-bottom: 0;
+}
+.pick-results,
+.list-preview {
+  max-height: 160px;
+  overflow: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.pick-results button,
+.list-preview span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  padding: 7px 10px;
+}
+.list-preview span {
+  background: var(--tint);
+  border-radius: 8px;
+}
 .stock-warning {
   border: 1px solid #dc9a3280;
   background: #dfa12a15;

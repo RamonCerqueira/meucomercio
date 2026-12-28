@@ -56,6 +56,95 @@ type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
 };
 import { Access, Team, type Gate, type Account } from "./access";
 import { list, enqueue, remove, type Ticket } from "./queue";
+import { choices, folded, keyOf, lists, type ListKey } from "../api/catalog";
+function PickList({
+  name,
+  title,
+  values,
+  initial = "",
+}: {
+  name: string;
+  title: string;
+  values: string[];
+  initial?: string;
+}) {
+  const [term, search] = useState(""),
+    [selected, select] = useState(initial);
+  const matches = values.filter((v) => folded(v).includes(folded(term)));
+  return (
+    <div className="pick-list">
+      <label>
+        {title}
+        <select
+          name={name}
+          value={selected}
+          required={name === "unit" || !!term}
+          onChange={(e) => {
+            select(e.target.value);
+            search("");
+          }}
+        >
+          <option value="">
+            {name === "unit"
+              ? "Escolha a unidade"
+              : "Sem " + title.toLowerCase()}
+          </option>
+          {values.map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
+      </label>
+      {values.length > 0 && (
+        <details>
+          <summary>Pesquisar {title.toLowerCase()}</summary>
+          <input
+            type="search"
+            aria-label={"Pesquisar " + title.toLowerCase()}
+            placeholder="Digite parte do nome"
+            value={term}
+            onChange={(e) => {
+              search(e.target.value);
+              select("");
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (matches.length === 1) {
+                  select(matches[0]);
+                  search("");
+                  e.currentTarget.closest("details")!.open = false;
+                }
+              }
+            }}
+          />
+          <div className="pick-results">
+            {matches.map((v) => (
+              <button
+                type="button"
+                className="ghost"
+                key={v}
+                onClick={(e) => {
+                  select(v);
+                  search("");
+                  e.currentTarget.closest("details")!.open = false;
+                }}
+              >
+                {v}
+              </button>
+            ))}
+            {!matches.length && <small>Nenhuma opção encontrada.</small>}
+          </div>
+        </details>
+      )}
+      {!values.length && (
+        <small>
+          Cadastre em{" "}
+          {name === "supplier" ? "Fornecedores" : "Produtos → Listas"}.
+        </small>
+      )}
+    </div>
+  );
+}
 type Data = Account & {
   syncDelayed?: boolean;
   shiftState: { strict: boolean; opening: number; start: number };
@@ -588,16 +677,34 @@ export default function Home() {
   const subtotal = lines.reduce((n, p) => n + cart[p.id] * p.price, 0);
   const total =
     subtotal - discount - lines.reduce((n, p) => n + (rebates[p.id] || 0), 0);
+  const dictionaries = (field: ListKey) =>
+    choices(
+      field,
+      entries.filter((e) => e.kind === lists[field]).map((e) => e.label),
+      products.map((p) => p[field]),
+    );
+  const categoriesByKey = dictionaries("category");
+  const listValues = (field: ListKey) =>
+    Array.from(dictionaries(field).values()).sort((a, b) =>
+      a.localeCompare(b, "pt-BR"),
+    );
   const visible = products.filter(
     (p) =>
-      [p.name, p.sku, p.barcode, p.category]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()) &&
+      folded(
+        [
+          p.name,
+          p.sku,
+          p.barcode,
+          p.category,
+          p.location,
+          p.unit,
+          p.supplier,
+        ].join(" "),
+      ).includes(folded(query)) &&
       (filter === "Todos" ||
         (filter === "Favoritos" && p.favorite) ||
         (filter === "Reposição" && low.includes(p)) ||
-        filter === p.category),
+        filter === "cat:" + folded(p.category)),
   );
   const { strict, opening, start: shiftStart } = data.shiftState;
   const current = entries.filter(
@@ -1267,11 +1374,7 @@ export default function Home() {
               <div>
                 {searchBox}
                 <div className="chips">
-                  {[
-                    "Todos",
-                    tab === 3 ? "Reposição" : "Favoritos",
-                    ...new Set(products.map((p) => p.category).filter(Boolean)),
-                  ].map((c) => (
+                  {["Todos", tab === 3 ? "Reposição" : "Favoritos"].map((c) => (
                     <button
                       className={filter === c ? "picked" : "ghost"}
                       key={c}
@@ -1280,6 +1383,42 @@ export default function Home() {
                       {c}
                     </button>
                   ))}
+                </div>
+                <div className="catalog-tools">
+                  <label>
+                    Filtrar por categoria
+                    <select
+                      value={filter.startsWith("cat:") ? filter : "Todos"}
+                      onChange={(e) => {
+                        choose(e.target.value);
+                        expand(60);
+                      }}
+                    >
+                      <option value="Todos">Todas as categorias</option>
+                      <option value="cat:">Sem categoria</option>
+                      {listValues("category").map((v) => (
+                        <option key={v} value={"cat:" + folded(v)}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {tab === 2 && !restricted && (
+                    <details>
+                      <summary>Listas</summary>
+                      <div className="actions">
+                        {Object.values(lists).map((k) => (
+                          <button
+                            className="ghost"
+                            key={k}
+                            onClick={() => show(k)}
+                          >
+                            + {k}
+                          </button>
+                        ))}
+                      </div>
+                    </details>
+                  )}
                 </div>
                 {visible.length > limit && (
                   <button className="ghost" onClick={() => expand(limit + 60)}>
@@ -1845,6 +1984,19 @@ export default function Home() {
                 {item.name} · {item.stock} {item.unit}
               </p>
             )}
+            {(Object.keys(lists) as ListKey[])
+              .filter((k) => lists[k] === modal)
+              .map((k) => (
+                <div key={k}>
+                  {field("label", "Nome da " + modal.toLowerCase())}
+                  <p>Esta lista é compartilhada pela equipe da loja.</p>
+                  <div className="list-preview">
+                    {listValues(k).map((v) => (
+                      <span key={v}>{v}</span>
+                    ))}
+                  </div>
+                </div>
+              ))}
             {["Cadastro", "Edição"].includes(modal) && (
               <>
                 {field("name", "Nome do produto", item?.name)}
@@ -1857,21 +2009,21 @@ export default function Home() {
                     "text",
                     false,
                   )}
-                  {field(
-                    "category",
-                    "Categoria",
-                    item?.category,
-                    "text",
-                    false,
-                  )}
-                  {field("unit", "Unidade", item?.unit || "UN")}
-                  {field(
-                    "location",
-                    "Localização",
-                    item?.location,
-                    "text",
-                    false,
-                  )}
+                  {(["category", "unit", "location"] as const).map((k) => (
+                    <PickList
+                      key={k}
+                      name={k}
+                      title={lists[k]}
+                      values={listValues(k)}
+                      initial={
+                        (k === "category"
+                          ? categoriesByKey
+                          : dictionaries(k)
+                        ).get(keyOf(k, item?.[k] || "")) ||
+                        (k === "unit" ? "UN" : "")
+                      }
+                    />
+                  ))}
                   {field("expiry", "Validade", item?.expiry, "date", false)}
                   <label>
                     Custo (R$)
@@ -1899,15 +2051,18 @@ export default function Home() {
                     "number",
                   )}
                 </div>
-                <label>
-                  Fornecedor
-                  <select name="supplier" defaultValue={item?.supplier}>
-                    <option value="">Sem vínculo</option>
-                    {suppliers.map((c) => (
-                      <option key={c.id}>{c.name}</option>
-                    ))}
-                  </select>
-                </label>
+                <PickList
+                  key={"supplier-" + (item?.id || 0)}
+                  name="supplier"
+                  title="Fornecedor"
+                  initial={item?.supplier}
+                  values={Array.from(
+                    new Set([
+                      ...suppliers.map((s) => s.name),
+                      item?.supplier || "",
+                    ]),
+                  ).filter(Boolean)}
+                />
                 <label className="flex">
                   <input
                     type="checkbox"

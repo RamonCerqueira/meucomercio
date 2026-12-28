@@ -1,0 +1,21 @@
+[Unit]
+Description=Meu Comercio - gerar e publicar APK da interface em producao
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mc-android
+LoadCredentialEncrypted=release.p12:/etc/mc-sign/release.cred
+LoadCredentialEncrypted=pass:/etc/mc-sign/pass.cred
+TimeoutStartSec=35min
+Nice=15
+CPUQuota=110%
+MemoryMax=2100M
+TasksMax=256
+IOSchedulingClass=idle
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/mcandroid /var/www/meucomercio/releases
+NoNewPrivileges=true
+UMask=0022

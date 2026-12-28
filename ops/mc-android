@@ -1,0 +1,60 @@
+#!/bin/bash
+set -euo pipefail
+export JAVA_HOME=/opt/mc-jdk21
+export PATH=$JAVA_HOME/bin:/opt/mc-sign-tools:/usr/sbin:/usr/bin:/bin
+cd /var/www/meucomercio
+exec 9>releases/.lock
+flock -n 9 || exit 0
+build=$(cat .next/BUILD_ID)
+revision=$(git rev-parse HEAD)
+[[ "$build" =~ ^[a-zA-Z0-9_-]+$ ]]
+prev=$(readlink releases/current)
+[[ "$prev" =~ ^[0-9]+$ ]]
+last=$(python3 -c 'import json; print(json.load(open("releases/current/version.json")).get("build",""))')
+if [[ "$build" = "$last" ]]; then echo "Atual $prev ($build)"; exit 0; fi
+curl -fsS --max-time 15 https://meucomercio.genioplay.com.br/ | grep -F "$build" >/dev/null
+code=$((prev+1))
+home=/var/lib/mcandroid
+job=$(runuser -u mcandroid -- mktemp -d "$home/job.XXXXXXXX")
+mkdir -m700 /tmp/mc-private
+asbuilder() {
+  runuser -u mcandroid -- env -i HOME="$home" JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$home/sdk" PATH="$JAVA_HOME/bin:/opt/node-v22.23.4-linux-x64/bin:/usr/bin:/bin" LANG=C.UTF-8 "$@"
+}
+cleanup() { asbuilder rm -rf -- "$job"; }
+trap cleanup EXIT
+git archive "$revision" mobile public | asbuilder tar -xf - -C "$job"
+asbuilder mkdir -p "$job/dist/android-web"
+tar -C .next -cf - static server/app/index.html server/app/manifest.webmanifest.body | asbuilder tar -C "$job/dist/android-web" -xf -
+asbuilder bash -ec '
+ cd "$1/dist/android-web"
+ mv server/app/index.html .
+ mv server/app/manifest.webmanifest.body manifest.webmanifest
+ cd "$1/mobile"
+ npm ci --prefer-offline --no-audit --no-fund
+ node prepare.mjs "$2"
+ node node_modules/@capacitor/cli/bin/capacitor sync android
+ cd android
+ bash gradlew --no-daemon --max-workers=1 "-Dorg.gradle.jvmargs=-Xmx1100m -XX:ActiveProcessorCount=2" :app:assembleRelease "-PmcCode=$2" "-PmcVersion=1.$3"
+' build "$job" "$code" "$prev"
+asbuilder cat "$job/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk" >/tmp/mc-private/android-unsigned.apk
+# Work in a private temporary directory. Only the signing process reads the credentials.
+apksigner sign --ks "$CREDENTIALS_DIRECTORY/release.p12" --ks-pass "file:$CREDENTIALS_DIRECTORY/pass" --ks-key-alias meucomercio --out /tmp/mc-private/MeuComercio.apk /tmp/mc-private/android-unsigned.apk
+apksigner verify --print-certs /tmp/mc-private/MeuComercio.apk | grep -F 'certificate SHA-256 digest: 579af62c45d1526006a639efa752319669bde9caebfe97dbdbd8679f6a5f9478' >/dev/null
+aapt dump badging /tmp/mc-private/MeuComercio.apk | grep -F "package: name='br.com.genioplay.meucomercio' versionCode='$code' versionName='1.$prev'" >/dev/null
+python3 - "$code" "$build" "$revision" <<'PY'
+import json,sys,hashlib,zipfile,pathlib
+code=int(sys.argv[1])
+apk=pathlib.Path('/tmp/mc-private/MeuComercio.apk')
+with zipfile.ZipFile(apk) as z:
+    html=z.read('assets/public/index.html').decode()
+    if f'data-android-code="{code}"' not in html or sys.argv[2] not in html: raise ValueError('Build divergente')
+data=dict(code=code,version=f'1.{code-1}',bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),build=sys.argv[2],revision=sys.argv[3])
+pathlib.Path('/tmp/mc-private/version.json').write_text(json.dumps(data)+'\n')
+PY
+test "$(cat .next/BUILD_ID)" = "$build"
+test "$(readlink releases/current)" = "$prev"
+mkdir "releases/$code"
+install -m644 /tmp/mc-private/MeuComercio.apk /tmp/mc-private/version.json "releases/$code/"
+ln -s "$code" "releases/next-$code"
+mv -Tf "releases/next-$code" releases/current
+cat /tmp/mc-private/version.json

@@ -52,7 +52,9 @@ try {
       }
       await route.fulfill({ response });
     });
-  await page.goto("http://127.0.0.1:4311");
+  await page.goto(process.env.TEST_WEB_URL || "http://127.0.0.1:4311", {
+    timeout: 90000,
+  });
   await page.getByText("Abrir loja").waitFor();
   await audit("login");
   await page
@@ -97,7 +99,27 @@ try {
     await page.screenshot({ path: "dist/equipe.png", fullPage: true });
     await page.waitForLoadState("networkidle");
     await page.locator("nav div button").nth(2).click();
+    await page.getByText("Listas", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "+ Categoria", exact: true })
+      .click();
+    await page.locator("input[name=label]").fill("Papelária");
+    await page.getByRole("button", { name: "Confirmar", exact: true }).click();
+    await page.locator(".dialog").waitFor({ state: "hidden" });
+    await page
+      .getByLabel("Filtrar por categoria")
+      .locator("option", { hasText: "Papelária" })
+      .waitFor({ state: "attached" });
     await page.getByRole("button", { name: "Novo produto" }).first().click();
+    await page.getByText("Pesquisar categoria", { exact: true }).click();
+    await page
+      .getByRole("searchbox", { name: "Pesquisar categoria" })
+      .fill("papelaria");
+    await page.getByRole("button", { name: "Papelária", exact: true }).click();
+    assert.equal(
+      await page.locator("select[name=category]").inputValue(),
+      "Papelária",
+    );
     for (const [key, value] of Object.entries({
       name: "Produto de teste",
       sku: "QA001",
@@ -110,7 +132,21 @@ try {
     }
     await page.getByRole("button", { name: "Confirmar", exact: true }).click();
     await page.getByText("Produto de teste", { exact: true }).waitFor();
+    await page
+      .getByLabel("Filtrar por categoria")
+      .selectOption({ label: "Sem categoria" });
+    assert.equal(
+      await page.getByText("Produto de teste", { exact: true }).count(),
+      0,
+    );
+    await page
+      .getByLabel("Filtrar por categoria")
+      .selectOption({ label: "Papelária" });
+    await page.getByText("Produto de teste", { exact: true }).waitFor();
     await page.locator("nav div button").nth(1).click();
+    await page
+      .getByLabel("Filtrar por categoria")
+      .selectOption({ label: "Papelária" });
     await page.locator(".tiles button").first().click();
     await page.getByText(/Disponível para adicionar: 1/).waitFor();
     await page
