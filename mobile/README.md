@@ -2,22 +2,23 @@
 
 Aplicativo Capacitor com a página de produção e arquivos estáticos incluídos no APK. O WebView usa o domínio da loja para que a sessão HTTPS permaneça no mesmo endereço. O cliente nativo deixa o Android enviar as rotas /api/ diretamente ao servidor. O aplicativo não contém senha, token de loja nem banco de dados.
 
-## Publicação automática no Windows
+## Publicação automática na VPS
 
-O Agendador de Tarefas executa **Meu Comercio - Publicar Android** no login e a cada cinco minutos. O computador precisa estar ligado, com o usuário da assinatura conectado e com internet. Se ficar desligado, a próxima execução publicará a versão mais recente. Não há execução de Gradle nem armazenamento de chave de assinatura na VPS.
+O timer mc-android.timer verifica a versão web a cada cinco minutos. O serviço mc-android.service gera o próximo APK quando o BUILD_ID da página em produção muda. Alterações locais, commits sem implantação e reinícios da API não geram APK. O agendamento anterior do Windows foi desativado.
 
-O publicador usa o identificador da compilação Next.js implantada em /var/www/meucomercio/.next/BUILD_ID. Alterações locais, commits sem implantação e reinícios da API não geram APK. Cada compilação web publicada com identificador novo dispara uma geração usando a página HTML e os recursos estáticos dessa versão via SSH. O projeto nativo é o desta máquina. Mantenha-o atualizado ao modificar plugins, ícones ou o código Java.
+O serviço lê a página e os arquivos estáticos da pasta .next ativa e extrai mobile e public do commit implantado. Node 22, JDK 21 em /opt/mc-jdk21 e Android SDK 36 em /var/lib/mcandroid/sdk permitem compilar com um único worker e prioridade reduzida. O usuário mcandroid compila sem acesso à chave. O serviço usa Build Tools 35 em /opt/mc-sign-tools e recebe a chave e a senha mediante LoadCredentialEncrypted. Os arquivos protegidos em /etc/mc-sign dependem do segredo do host. Um administrador root da VPS tem acesso à assinatura. Não inclua esses arquivos em commits.
 
-Use Node 22, Git para Windows, JDK 21, Android SDK 36 e Build Tools 35.0.0. Se necessário configure MC_JAVA_HOME e ANDROID_HOME. Para reinstalar o agendamento na máquina com a chave original, na raiz do projeto execute no PowerShell
+Para acompanhar a tarefa, execute na VPS
 
-```powershell
-npm ci --prefix mobile
-.\mobile\schedule.ps1
+```sh
+systemctl list-timers mc-android.timer
+journalctl -u mc-android.service -n 40 --no-pager
+curl -fsS https://meucomercio.genioplay.com.br/android/version.json
 ```
 
-Para conferir se há compilação pendente, use `node mobile/publish.mjs --check`. Para executar imediatamente, sem outra publicação em andamento, use `node mobile/publish.mjs`. O registro de publicações e erros fica em releases/android.log. Se uma compilação falhar, a tarefa tentará novamente no próximo ciclo.
+Para antecipar a verificação use `systemctl start --no-block mc-android.service`. Em caso de falha, o APK anterior permanece ativo e o timer tenta novamente. Os arquivos de operação estão em ops/mc-android, ops/mc-android.service e ops/mc-android.timer. Ao alterá-los, atualize também /usr/local/sbin/mc-android e /etc/systemd/system e recarregue o systemd. O script Windows fica reservado para contingência com o timer parado.
 
-O código da versão aumenta a partir do último publicado. O script rejeita uma assinatura diferente da versão 1.0, valida o nome do pacote e confere o SHA-256 na VPS. A versão ativa é selecionada por uma troca atômica do link releases/current para o diretório numerado, com bloqueio contra atualizações concorrentes. O link e o QR usam /android/MeuComercio.apk. O Nginx atende também o endereço antigo /android/MeuComercio-1.0.apk com o binário atual. A versão e o tamanho vêm de /android/version.json. Os arquivos locais ficam em releases/MeuComercio-<versão>.apk.
+O código da versão aumenta a partir do último publicado. O script valida a assinatura original, pacote, código e identificador web e calcula o SHA-256. A versão ativa muda por troca atômica de releases/current na VPS, com bloqueio contra publicações concorrentes. O botão e o QR usam /android/MeuComercio.apk. O Nginx atende também o endereço antigo /android/MeuComercio-1.0.apk com a versão atual. Os metadados vêm de /android/version.json.
 
 Preserve %LOCALAPPDATA%\GenioPlay\MeuComercio\signing e o acesso ao perfil Windows que protege android.dpapi. Não publique essa pasta. Sem a chave original não é possível atualizar o app já instalado mantendo a mesma identidade.
 

@@ -12,7 +12,7 @@ prev=$(readlink releases/current)
 [[ "$prev" =~ ^[0-9]+$ ]]
 last=$(python3 -c 'import json; print(json.load(open("releases/current/version.json")).get("build",""))')
 if [[ "$build" = "$last" ]]; then echo "Atual $prev ($build)"; exit 0; fi
-curl -fsS --max-time 15 https://meucomercio.genioplay.com.br/ | grep -F "$build" >/dev/null
+curl -fsS --max-time 15 https://meucomercio.genioplay.com.br/ | grep -F -- "$build" >/dev/null
 code=$((prev+1))
 home=/var/lib/mcandroid
 job=$(runuser -u mcandroid -- mktemp -d "$home/job.XXXXXXXX")
