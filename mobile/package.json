@@ -4,7 +4,8 @@
   "version": "1.0.0",
   "description": "Aplicativo Android do Meu Comércio",
   "scripts": {
-    "sync": "node prepare.mjs && cap sync android"
+    "release": "node publish.mjs",
+    "check": "node publish.mjs --check"
   },
   "keywords": [],
   "author": "",
