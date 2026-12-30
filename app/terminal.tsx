@@ -14,6 +14,7 @@ export type Station = {
   dedicated?: boolean;
 };
 export type TerminalData = {
+  registered?: boolean;
   terminal?: Station;
   terminals?: Station[];
   managers?: Station[];
@@ -148,6 +149,7 @@ export function Counter({
   onSwitch,
   onCancel,
   onRelease,
+  onExit,
   cart,
 }: {
   data: TerminalData;
@@ -156,6 +158,7 @@ export function Counter({
   onSwitch: () => void;
   onCancel: (id: number, amount: number) => void;
   onRelease: () => void;
+  onExit: () => void;
 }) {
   const [full, screen] = useState(false),
     [hint, warn] = useState("");
@@ -207,6 +210,15 @@ export function Counter({
         <button disabled={busy} className="ghost" onClick={onRelease}>
           <LockKeyhole size={16} /> Gerência
         </button>
+        <button
+          disabled={busy}
+          className="ghost"
+          onClick={() => {
+            if (!cart || confirm("Sair da loja e limpar o carrinho?")) onExit();
+          }}
+        >
+          Sair da loja
+        </button>
       </div>
       {hint && <small>{hint}</small>}
       <small>
@@ -246,7 +258,27 @@ export function useTerminalLock(
   enabled: boolean,
   identity: string,
   onLock: () => void,
+  registered: boolean,
 ) {
+  useEffect(() => {
+    if (!registered || enabled) return;
+    let live = true;
+    const timer = setInterval(() => {
+      fetch("/api/activity", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-identity": identity },
+        body: "{}",
+      })
+        .then((r) => {
+          if (live && r.status === 401) window.location.reload();
+        })
+        .catch(() => {});
+    }, 15000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [identity, registered, enabled]);
   useEffect(() => {
     if (!enabled) return;
     let last = Date.now(),

@@ -540,6 +540,7 @@ class Store {
             me,
             shop: { id: shop.id, name: shop.name },
             users: [me],
+            registered: !!session.device,
             terminal,
             managers,
             sales,
@@ -564,6 +565,7 @@ class Store {
         });
         return {
           me,
+          registered: !!session.device,
           terminals: me.admin
             ? (
                 await tx.terminal.findMany({ where, orderBy: { name: "asc" } })

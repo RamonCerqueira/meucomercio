@@ -712,6 +712,10 @@ export default function Home() {
       }
       if (e.key === "F4" && tab === 1 && lines.length) {
         e.preventDefault();
+        if (data.terminal && !data.shiftState.opening) {
+          err("Abra o caixa antes de finalizar a venda.");
+          return;
+        }
         show("Venda");
       }
     }
@@ -813,7 +817,7 @@ export default function Home() {
       window.location.reload();
     }
   }, [owner]);
-  useTerminalLock(!!data?.terminal, owner, switchOperator);
+  useTerminalLock(!!data?.terminal, owner, switchOperator, !!data?.registered);
   useEffect(() => {
     setSummary(undefined);
     reportError("");
@@ -1430,6 +1434,7 @@ export default function Home() {
               busy={busy}
               cart={!!lines.length}
               onSwitch={switchOperator}
+              onExit={() => void run({}, "logout")}
               onRelease={() => show("Gerência")}
               onCancel={(id, amount) =>
                 show("Estorno", undefined, { id, amount } as Entry)
@@ -1868,7 +1873,7 @@ export default function Home() {
                   </div>
                   <button
                     className="wide"
-                    disabled={!subtotal}
+                    disabled={!subtotal || (!!data.terminal && !opening)}
                     onClick={() => show("Venda")}
                   >
                     Finalizar venda <kbd>F4</kbd>
@@ -2713,6 +2718,11 @@ export default function Home() {
             {modal === "Comprovante" && ref && (
               <>
                 <h3>{shop}</h3>
+                {data.terminal && (
+                  <small>
+                    {data.terminal.name} · {data.me.name}
+                  </small>
+                )}
                 <small>
                   Venda #{ref.id} ·{" "}
                   {new Date(ref.created).toLocaleString("pt-BR")} · Sem valor
