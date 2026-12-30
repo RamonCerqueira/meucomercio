@@ -1,4 +1,5 @@
 "use client";
+import { LiveCounters } from "./live-counters";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import {
   Devices,
@@ -1568,6 +1569,9 @@ export default function Home() {
             </section>
           )}
           {error && !modal && <p role="alert">{error}</p>}
+          {tab === 0 && data.me.admin && (
+            <LiveCounters key={owner} identity={owner} />
+          )}
           {tab === 0 && (
             <>
               <Stats

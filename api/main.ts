@@ -151,6 +151,21 @@ class Store {
       { isolationLevel: "RepeatableRead", maxWait: 10000, timeout: 30000 },
     );
   }
+  @Get("counters") async counters(
+    @Req() r: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const user = auth(r);
+    res.set("Cache-Control", "no-store");
+    return db.$transaction(async (tx) => {
+      await scope(tx, user.shop);
+      if (!(await member(tx, user)).admin) throw new UnauthorizedException();
+      return tx.$queryRaw`SELECT t.id,t.name,m.name AS operator,s.created AS opened,
+        (SELECT coalesce(sum(e.amount),0)::text FROM entries e WHERE e.shop=t.shop AND e.terminal=t.id AND e.id>s.id AND e.kind IN ('Venda','Estorno')) AS total
+        FROM terminals t JOIN LATERAL (SELECT kind,id,operator,created FROM entries WHERE shop=t.shop AND terminal=t.id AND kind IN ('Abertura','Fechamento') ORDER BY id DESC LIMIT 1) s ON s.kind='Abertura'
+        JOIN members m ON m.shop=t.shop AND m.id=s.operator WHERE t.shop=${user.shop} ORDER BY t.name`;
+    });
+  }
   @Get("health") async health() {
     await db.$queryRaw`SELECT 1`;
     return { database: true, licenses: syncHealthy() };
