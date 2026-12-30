@@ -1,5 +1,12 @@
 "use client";
-import { useState, useEffect, useRef, FormEvent } from "react";
+import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
+import {
+  Devices,
+  Counter,
+  Approval,
+  useTerminalLock,
+  type TerminalData,
+} from "./terminal";
 import {
   LayoutDashboard,
   ScanBarcode,
@@ -274,13 +281,19 @@ function PickList({
     </div>
   );
 }
-type Data = Account & {
-  syncDelayed?: boolean;
-  shiftState: { strict: boolean; opening: number; start: number };
-  products: Product[];
-  entries: Entry[];
-  contacts: Contact[];
-};
+type Data = Account &
+  TerminalData & {
+    syncDelayed?: boolean;
+    shiftState: {
+      strict: boolean;
+      opening: number;
+      start: number;
+      occupied?: boolean;
+    };
+    products: Product[];
+    entries: Entry[];
+    contacts: Contact[];
+  };
 const tabs = [
   "Visão geral",
   "Frente de caixa",
@@ -467,6 +480,7 @@ export default function Home() {
     body?: unknown,
     path = "store",
     done?: (row: Entry) => void,
+    approval?: { id: number; password: string },
   ) {
     if (busy || writing.current) return;
     writing.current = !!body;
@@ -525,7 +539,9 @@ export default function Home() {
         const r = await fetch("/api/" + path, {
           method: "POST",
           headers,
-          body: encoded,
+          body: approval
+            ? JSON.stringify({ ...(body as object), approval })
+            : encoded,
         });
         if (r.status === 401 || path === "logout") {
           set(undefined);
@@ -557,8 +573,19 @@ export default function Home() {
           unlock(await r.json());
           return;
         }
+        if (path === "terminal") {
+          if ((await r.json()).current) {
+            window.location.reload();
+            return;
+          }
+          tell("Modo do terminal atualizado.");
+        }
         if (path === "team") tell("Alterações salvas.");
-        if (path === "enter") unlock(undefined);
+        if (path === "enter") {
+          sessionStorage.removeItem("terminalLocked");
+          sessionStorage.removeItem("operatorGate");
+          unlock(undefined);
+        }
         if (path === "store") {
           const saved = await r.json();
           pendingOperation.current = undefined;
@@ -663,7 +690,12 @@ export default function Home() {
   }
   useEffect(() => {
     theme(localStorage.theme === "dark");
-
+    if (sessionStorage.getItem("terminalLocked")) {
+      const pending = sessionStorage.getItem("operatorGate");
+      if (pending) unlock(JSON.parse(pending));
+      load(false);
+      return;
+    }
     void run();
   }, []);
   useEffect(() => {
@@ -696,6 +728,19 @@ export default function Home() {
       new FormData(e.currentTarget),
     );
     if (!data) return;
+    const approval = f.authorization
+      ? { id: Number(f.manager), password: String(f.authorization) }
+      : undefined;
+    delete f.authorization;
+    delete f.manager;
+    if (approval)
+      (
+        e.currentTarget.elements.namedItem("authorization") as HTMLInputElement
+      ).value = "";
+    if (modal === "Gerência" && approval) {
+      void run({ action: "release", ...approval }, "terminal");
+      return;
+    }
     if (modal === "Cadastro" || modal === "Edição") f.favorite = !!f.favorite;
     for (const k of ["cost", "amount", "credit", "price"])
       if (k in f) f[k] = cents(f[k]);
@@ -728,7 +773,12 @@ export default function Home() {
         contacts.find((c) => c.id === f.contact)?.name ||
         f.label ||
         "Compra avulsa";
-    void run({ kind: modal, id: item?.id, reference: ref?.id, ...f });
+    void run(
+      { kind: modal, id: item?.id, reference: ref?.id, ...f },
+      "store",
+      undefined,
+      approval,
+    );
   }
   type Summary = {
     revenue: number;
@@ -746,6 +796,24 @@ export default function Home() {
   const [summary, setSummary] = useState<Summary>(),
     [issue, reportError] = useState("");
   const owner = dataIdentity();
+  const switchOperator = useCallback(async () => {
+    sessionStorage.setItem("terminalLocked", "1");
+    sessionStorage.removeItem("operatorGate");
+    document.documentElement.style.visibility = "hidden";
+    try {
+      const r = await fetch("/api/switch", {
+        method: "POST",
+        headers: { "x-identity": owner, "Content-Type": "application/json" },
+        body: "{}",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (r.ok)
+        sessionStorage.setItem("operatorGate", JSON.stringify(await r.json()));
+    } finally {
+      window.location.reload();
+    }
+  }, [owner]);
+  useTerminalLock(!!data?.terminal, owner, switchOperator);
   useEffect(() => {
     setSummary(undefined);
     reportError("");
@@ -843,7 +911,10 @@ export default function Home() {
   );
   const { strict, opening, start: shiftStart } = data.shiftState;
   const current = entries.filter(
-    (e) => e.id > shiftStart && (!strict || e.operator === data.me.id),
+    (e) =>
+      !e.terminal &&
+      e.id > shiftStart &&
+      (!strict || e.operator === data.me.id),
   );
   const close = current.find((e) => e.kind === "Fechamento");
   const shift = current.filter((e) => e.id > (close?.id || 0)),
@@ -1011,6 +1082,14 @@ export default function Home() {
               <b>
                 {e.kind} · #{e.id}{" "}
                 {data?.users.find((u) => u.id === e.operator)?.name}
+                {e.terminal &&
+                  " · " +
+                    (data?.terminals?.find((t) => t.id === e.terminal)?.name ||
+                      "Terminal " + e.terminal)}
+                {e.approvedBy &&
+                  " · Autorização: " +
+                    (data?.users.find((u) => u.id === e.approvedBy)?.name ||
+                      e.approvedBy)}
               </b>
               <small>
                 {e.label} {contacts.find((c) => c.id === e.contact)?.name}
@@ -1177,7 +1256,11 @@ export default function Home() {
     </div>
   );
   return (
-    <div className={dark ? "shell dark" : "shell"}>
+    <div
+      className={
+        "shell" + (dark ? " dark" : "") + (data.terminal ? " dedicated" : "")
+      }
+    >
       {menu && (
         <button
           className="shade"
@@ -1185,58 +1268,62 @@ export default function Home() {
           onClick={() => toggle(false)}
         />
       )}
-      <nav
-        id="main-nav"
-        aria-label="Módulos da loja"
-        className={menu ? "shown" : ""}
-      >
-        {brand}
-        {tabs.map((t, i) => {
-          if (restricted && i !== 1) return null;
-          const Icon = icons[i];
-          return (
-            <div key={t}>
-              {[0, 5, 9].includes(i) && (
-                <small>
-                  {i === 0
-                    ? "Operação"
-                    : i === 5
-                      ? "Gestão"
-                      : "Análise e ajustes"}
-                </small>
-              )}
-              <button
-                className={tab === i ? "current" : ""}
-                aria-current={tab === i ? "page" : undefined}
-                onClick={() => nav(i)}
-              >
-                <Icon />
-                {t}
-                {i === 1 && <kbd>F2</kbd>}
-              </button>
-            </div>
-          );
-        })}
-        <button
-          className="exit"
-          disabled={busy}
-          onClick={() => run({}, "logout")}
+      {!data.terminal && (
+        <nav
+          id="main-nav"
+          aria-label="Módulos da loja"
+          className={menu ? "shown" : ""}
         >
-          <LogOut />
-          Sair da loja
-        </button>
-      </nav>
+          {brand}
+          {tabs.map((t, i) => {
+            if (restricted && i !== 1) return null;
+            const Icon = icons[i];
+            return (
+              <div key={t}>
+                {[0, 5, 9].includes(i) && (
+                  <small>
+                    {i === 0
+                      ? "Operação"
+                      : i === 5
+                        ? "Gestão"
+                        : "Análise e ajustes"}
+                  </small>
+                )}
+                <button
+                  className={tab === i ? "current" : ""}
+                  aria-current={tab === i ? "page" : undefined}
+                  onClick={() => nav(i)}
+                >
+                  <Icon />
+                  {t}
+                  {i === 1 && <kbd>F2</kbd>}
+                </button>
+              </div>
+            );
+          })}
+          <button
+            className="exit"
+            disabled={busy}
+            onClick={() => run({}, "logout")}
+          >
+            <LogOut />
+            Sair da loja
+          </button>
+        </nav>
+      )}
       <div className="workspace">
         <header>
-          <button
-            className="plain mobile"
-            aria-label="Menu"
-            aria-expanded={menu}
-            aria-controls="main-nav"
-            onClick={() => toggle(true)}
-          >
-            <Menu />
-          </button>
+          {!data.terminal && (
+            <button
+              className="plain mobile"
+              aria-label="Menu"
+              aria-expanded={menu}
+              aria-controls="main-nav"
+              onClick={() => toggle(true)}
+            >
+              <Menu />
+            </button>
+          )}
           <b>{tabs[tab]}</b>
           <div className="spacer" />
           <button className="plain" title="Alternar tema" onClick={mode}>
@@ -1337,14 +1424,32 @@ export default function Home() {
                   </button>
                 </section>
               ))}
+          {data.terminal && (
+            <Counter
+              data={data}
+              busy={busy}
+              cart={!!lines.length}
+              onSwitch={switchOperator}
+              onRelease={() => show("Gerência")}
+              onCancel={(id, amount) =>
+                show("Estorno", undefined, { id, amount } as Entry)
+              }
+            />
+          )}
           {strict && tab === 1 && (
             <section className="row">
               <strong>
                 {opening ? "Caixa aberto" : "Caixa fechado"} · {data.me.name}
               </strong>
-              <button onClick={() => show(opening ? "Fechamento" : "Abertura")}>
-                {opening ? "Fechar caixa" : "Abrir caixa"}
-              </button>
+              {data.shiftState.occupied ? (
+                <span>O operador anterior precisa fechar o caixa.</span>
+              ) : (
+                <button
+                  onClick={() => show(opening ? "Fechamento" : "Abertura")}
+                >
+                  {opening ? "Fechar caixa" : "Abrir caixa"}
+                </button>
+              )}
             </section>
           )}
           <div className="row heading">
@@ -2096,6 +2201,13 @@ export default function Home() {
             <>
               <Team data={data} busy={busy} run={run} />
               {data.me.admin && (
+                <Devices
+                  stations={data.terminals || []}
+                  busy={busy || !!unsent.length}
+                  run={run}
+                />
+              )}
+              {data.me.admin && (
                 <section>
                   <h3>Controle de caixa</h3>
                   <p>
@@ -2280,7 +2392,7 @@ export default function Home() {
                 <p>
                   {lines.length} itens · {money(subtotal)}
                 </p>
-                {!restricted && (
+                {(!restricted || data.terminal) && (
                   <details>
                     <summary>Desconto por item</summary>
                     {lines.map((p) => (
@@ -2303,7 +2415,7 @@ export default function Home() {
                     ))}
                   </details>
                 )}
-                {!restricted && (
+                {(!restricted || data.terminal) && (
                   <label>
                     Desconto (R$)
                     <input
@@ -2579,6 +2691,19 @@ export default function Home() {
                 </p>
               </>
             )}
+            {modal === "Gerência" && (
+              <p>
+                Restaurar o acesso por perfil neste terminal e encerrar a
+                sessão? Feche o caixa antes de continuar.
+              </p>
+            )}
+            {data.terminal &&
+              (modal === "Gerência" ||
+                modal === "Estorno" ||
+                (modal === "Venda" &&
+                  (discount > 0 || Object.values(rebates).some(Boolean)))) && (
+                <Approval managers={data.managers || []} />
+              )}
             {modal === "Estorno" && ref && (
               <p>
                 Estornar a venda #{ref.id} de {money(ref.amount)} e devolver os
@@ -2664,7 +2789,7 @@ export default function Home() {
                   >
                     Concluir sem imprimir
                   </button>
-                  {!restricted &&
+                  {(!restricted || data.terminal) &&
                     !entries.some((e) => e.reference === ref.id) && (
                       <button
                         type="button"

@@ -39,7 +39,21 @@ model Product {
   @@map("products")
 }
 
+model Terminal {
+  id Int @id @default(autoincrement())
+  shop Int
+  name String
+  device String
+  dedicated Boolean @default(false)
+  @@unique([shop,id])
+  @@unique([shop,device])
+  @@map("terminals")
+}
+
 model Entry {
+  terminal Int?
+  approvedBy Int? @map("approved_by")
+  @@index([shop,terminal,id],map:"entries_terminal")
   requestId   String?  @db.Uuid
   requestHash String?
   shop        Int      @default(dbgenerated())

@@ -38,7 +38,12 @@ export const publicShop = {
   due: true,
   grace: true,
 };
-export type Identity = { shop: number; user: number };
+export type Identity = {
+  shop: number;
+  user: number;
+  device?: string;
+  terminal?: number;
+};
 export async function scope(tx: Prisma.TransactionClient, shop: number) {
   await tx.$queryRaw`SELECT set_config('app.shop',${String(shop)},true)`;
 }
@@ -49,6 +54,19 @@ export async function member(tx: Prisma.TransactionClient, identity: Identity) {
     select: publicMember,
   });
   if (!m) throw new UnauthorizedException();
+  if (identity.device || identity.terminal) {
+    if (!identity.device) throw new UnauthorizedException();
+    await scope(tx, identity.shop);
+    const device = await tx.terminal.findUnique({
+      where: { shop_device: { shop: identity.shop, device: identity.device } },
+    });
+    if (
+      !device ||
+      (device.dedicated ? device.id : undefined) !== identity.terminal
+    )
+      throw new UnauthorizedException();
+    if (device.dedicated) return { ...m, admin: false, posOnly: true };
+  }
   return m;
 }
 export async function provision(db: PrismaClient, body: unknown) {
@@ -115,6 +133,16 @@ export async function manage(
           : null;
       if ("id" in a && !target)
         throw new BadRequestException("Usuário inválido.");
+      if (a.action === "toggle" && target?.active) {
+        await scope(tx, shop);
+        const [open] = await tx.$queryRaw<
+          { id: number }[]
+        >`SELECT a.id FROM entries a WHERE a.shop=${shop} AND a.terminal IS NOT NULL AND a.operator=${a.id} AND a.kind='Abertura' AND NOT EXISTS(SELECT FROM entries b WHERE b.terminal=a.terminal AND b.kind='Fechamento' AND b.id>a.id) LIMIT 1`;
+        if (open)
+          throw new BadRequestException(
+            "Feche o caixa do terminal antes de desativar o operador.",
+          );
+      }
       if (a.action === "access") {
         if (target!.admin)
           throw new BadRequestException(

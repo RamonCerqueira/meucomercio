@@ -25,6 +25,7 @@ test("Venda, estoque, concorrência e caixa", async () => {
       "006_checkout",
       "007_first_access",
       "008_stock_drafts",
+      "009_terminals",
     ])
       for (const sql of readFileSync(
         `prisma/migrations/${migration}/migration.sql`,

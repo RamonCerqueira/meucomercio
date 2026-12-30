@@ -157,9 +157,26 @@ const action = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("Resolvida"), reference: positive, label: str }),
 ]);
 export class Invalid extends Error {}
-import { scope, member, Identity } from "./team";
+import { scope, member, Identity, verify } from "./team";
 import type { Prisma } from "@prisma/client";
-export async function shiftInfo(tx: Prisma.TransactionClient, user: number) {
+export async function shiftInfo(
+  tx: Prisma.TransactionClient,
+  user: number,
+  terminal?: number,
+) {
+  if (terminal) {
+    const last = await tx.entry.findFirst({
+      where: { terminal, kind: { in: ["Abertura", "Fechamento"] } },
+      orderBy: { id: "desc" },
+    });
+    const active = last?.kind === "Abertura";
+    return {
+      strict: true,
+      start: 0,
+      opening: active && last.operator === user ? last.id : 0,
+      occupied: active && last.operator !== user,
+    };
+  }
   const setting = await tx.entry.findFirst({
     where: { kind: "Turnos" },
     orderBy: { id: "desc" },
@@ -171,6 +188,7 @@ export async function shiftInfo(tx: Prisma.TransactionClient, user: number) {
     ? await tx.entry.findFirst({
         where: {
           operator: user,
+          terminal: null,
           id: { gt: start },
           kind: { in: ["Abertura", "Fechamento"] },
         },
@@ -186,6 +204,7 @@ export function save(
   identity: Identity,
   requestId?: string,
   expectedOpening?: number,
+  approval?: unknown,
 ) {
   const a = action.parse(body);
   const requestHash = requestId
@@ -214,17 +233,23 @@ export function save(
           previous.map((r) => r[field]),
         );
       }
-      const shiftState = await shiftInfo(tx, actor.id);
+      const terminal = identity.terminal;
+      const shiftState = await shiftInfo(tx, actor.id, terminal);
       const { strict, opening, start } = shiftState;
+      const privileged =
+        !!terminal &&
+        (a.kind === "Estorno" ||
+          (a.kind === "Venda" &&
+            (a.discount > 0 || a.items.some((i) => i.rebate > 0))));
       if (
         actor.posOnly &&
         a.kind !== "Revisão" &&
         !(strict && ["Abertura", "Fechamento"].includes(a.kind)) &&
+        !(terminal && a.kind === "Estorno") &&
         (a.kind !== "Venda" ||
           a.method === "Fiado" ||
           a.contact ||
-          a.discount ||
-          a.items.some((i) => i.rebate))
+          (!terminal && (a.discount || a.items.some((i) => i.rebate))))
       )
         throw new ForbiddenException(
           "Perfil restrito a vendas à vista sem desconto.",
@@ -236,13 +261,39 @@ export function save(
         if (previous) {
           if (
             previous.requestHash !== requestHash ||
-            previous.operator !== identity.user
+            previous.operator !== identity.user ||
+            previous.terminal !== (terminal ?? null)
           )
             throw new Invalid("A operação já foi registrada com outros dados.");
           return previous;
         }
       }
       const kind = a.kind === "Lista" ? a.op + " " + lists[a.field] : a.kind;
+      let approvedBy: number | undefined;
+      if (privileged) {
+        const input = z
+          .object({ id: positive, password: z.string().min(8).max(128) })
+          .safeParse(approval);
+        const manager = input.success
+          ? await tx.member.findFirst({
+              where: {
+                shop: identity.shop,
+                id: input.data.id,
+                active: true,
+                admin: true,
+              },
+            })
+          : null;
+        if (
+          !input.success ||
+          !manager ||
+          !(await verify(input.data.password, manager.secret))
+        )
+          throw new Invalid(
+            "É necessária a senha pessoal de um administrador ativo.",
+          );
+        approvedBy = manager.id;
+      }
       if (expectedOpening !== undefined && expectedOpening !== opening)
         throw new Invalid("Turno alterado. Confira a venda com o responsável.");
       if (
@@ -424,6 +475,7 @@ export function save(
         if (!actor.admin) throw new ForbiddenException();
         const movements = await tx.entry.findMany({
           where: {
+            terminal: null,
             id: { gt: start },
             kind: {
               in: [
@@ -544,6 +596,13 @@ export function save(
       ) {
         const base = await tx.entry.findUnique({ where: { id: a.reference } });
         if (!base) throw new Invalid("Registro inexistente.");
+        if (
+          terminal &&
+          (base.terminal !== terminal ||
+            base.operator !== actor.id ||
+            base.id <= opening)
+        )
+          throw new Invalid("Venda fora do seu turno neste terminal.");
         const children = await tx.entry.findMany({
           where: { reference: a.reference },
         });
@@ -627,8 +686,13 @@ export function save(
         a.kind === "Suprimento"
       ) {
         if (a.kind === "Abertura") {
+          if (shiftState.occupied)
+            throw new Invalid(
+              "Outro operador precisa fechar o caixa deste terminal.",
+            );
           const last = await tx.entry.findFirst({
             where: {
+              terminal: terminal ?? null,
               operator: strict ? actor.id : undefined,
               id: { gt: start },
               kind: { in: ["Abertura", "Fechamento", "Venda"] },
@@ -699,12 +763,16 @@ export function save(
         payment = a.method;
       } else if (a.kind === "Fechamento") {
         const last = await tx.entry.findFirst({
-          where: { kind, operator: strict ? actor.id : undefined },
+          where: {
+            kind,
+            terminal: terminal ?? null,
+            operator: strict ? actor.id : undefined,
+          },
           orderBy: { id: "desc" },
         });
         const [summary] = await tx.$queryRaw<
           { cash: string }[]
-        >`SELECT coalesce(sum((payments->>'Dinheiro')::bigint),0)::text AS cash FROM entries WHERE shop=${identity.shop} AND id>${Math.max(start, last?.id ?? 0)} AND (${!strict} OR operator=${actor.id})`;
+        >`SELECT coalesce(sum((payments->>'Dinheiro')::bigint),0)::text AS cash FROM entries WHERE shop=${identity.shop} AND terminal IS NOT DISTINCT FROM ${terminal ?? null}::int AND id>${Math.max(start, last?.id ?? 0)} AND (${!strict} OR operator=${actor.id})`;
         const cash = Number(summary.cash);
         label =
           "Contado R$ " +
@@ -806,6 +874,8 @@ export function save(
           requestId,
           requestHash,
           operator: identity.user,
+          terminal,
+          approvedBy,
           kind,
           label,
           items,

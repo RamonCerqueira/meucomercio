@@ -31,6 +31,9 @@ import {
 import { z } from "zod";
 import { HttpException } from "@nestjs/common";
 type Session = {
+  terminal?: number;
+  device?: string;
+  idle?: number;
   shop: number;
   user: number;
   expires: number;
@@ -41,11 +44,27 @@ const db = new PrismaClient(),
   sessions = new Map<string, Session>(),
   attempts = new Map<string, number>();
 const token = (r: any) => r.headers.cookie?.match(/(?:^|; )loja=([^;]+)/)?.[1];
+const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+function deviceKey(r: any, shop: number) {
+  const raw = r.headers.cookie
+    ?.split(/;\s*/)
+    .find((p: string) => p.startsWith("mc_device_" + shop + "="))
+    ?.split("=")[1];
+  return raw ? digest(raw) : undefined;
+}
 function auth(r: any, pending = false) {
   const session = sessions.get(token(r));
   if (!session || session.expires < Date.now() || (!pending && !session.user))
     throw new UnauthorizedException();
   const expected = r.headers["x-identity"];
+  if (
+    session.user &&
+    (session.device !== deviceKey(r, session.shop) ||
+      (session.idle && session.idle <= Date.now()))
+  ) {
+    sessions.delete(token(r));
+    throw new UnauthorizedException();
+  }
   if (
     !pending &&
     (expected || r.method === "POST") &&
@@ -54,11 +73,26 @@ function auth(r: any, pending = false) {
     throw new UnauthorizedException();
   return session;
 }
-function issue(r: any, res: any, shop: number, user = 0, initial?: string) {
+function issue(
+  r: any,
+  res: any,
+  shop: number,
+  user = 0,
+  initial?: string,
+  terminal?: number,
+) {
   sessions.delete(token(r));
   const id = randomUUID(),
     maxAge = user ? 43200000 : 300000;
-  sessions.set(id, { shop, user, initial, expires: Date.now() + maxAge });
+  sessions.set(id, {
+    shop,
+    user,
+    initial,
+    expires: Date.now() + maxAge,
+    terminal,
+    device: user ? deviceKey(r, shop) : undefined,
+    idle: terminal ? Date.now() + 300000 : undefined,
+  });
   res.cookie("loja", id, {
     httpOnly: true,
     sameSite: "strict",
@@ -252,12 +286,146 @@ class Store {
           throw new BadRequestException("Senha pessoal inválida.");
         id = m.id;
       }
+      const device = deviceKey(r, shop);
+      const station = device
+        ? await db.$transaction(async (tx) => {
+            await scope(tx, shop);
+            return tx.terminal.findUnique({
+              where: { shop_device: { shop, device } },
+            });
+          })
+        : null;
+      if (device && !station) throw new UnauthorizedException();
       auth(r, true);
-      issue(r, res, shop, id);
+      issue(
+        r,
+        res,
+        shop,
+        id,
+        undefined,
+        station?.dedicated ? station.id : undefined,
+      );
       return { ok: true };
     } catch (e) {
       invalid(e);
     }
+  }
+  @Post("terminal") async terminal(
+    @Req() r: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const identity = auth(r);
+    const input = z
+      .discriminatedUnion("action", [
+        z.object({
+          action: z.literal("register"),
+          name: z.string().trim().min(2).max(48),
+          dedicated: z.boolean(),
+        }),
+        z.object({
+          action: z.literal("mode"),
+          id: z.number().int().positive(),
+          dedicated: z.boolean(),
+        }),
+        z.object({
+          action: z.literal("release"),
+          id: z.number().int().positive(),
+          password: z.string().min(8).max(128),
+        }),
+      ])
+      .safeParse(r.body);
+    if (!input.success)
+      throw new BadRequestException(
+        "Confira o terminal e os dados do administrador.",
+      );
+    const a = input.data;
+    if (a.action === "release") limit("approval:" + identity.shop);
+    const secret = randomUUID();
+    try {
+      const target = await db.$transaction(async (tx) => {
+        await scope(tx, identity.shop);
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(4312,${identity.shop}::int)`;
+        const me = await member(tx, identity);
+        const shop = identity.shop;
+        if (a.action === "release") {
+          if (!identity.terminal) throw new UnauthorizedException();
+          const admin = await tx.member.findFirst({
+            where: { shop, id: a.id, admin: true, active: true },
+          });
+          if (!admin || !(await verify(a.password, admin.secret)))
+            throw new BadRequestException("Autorização inválida.");
+        } else if (!me.admin) throw new UnauthorizedException();
+        if (a.action === "register") {
+          if (identity.device || deviceKey(r, shop))
+            throw new BadRequestException("Este navegador já foi cadastrado.");
+          return tx.terminal.create({
+            data: {
+              shop,
+              name: a.name.replace(/\s+/g, " "),
+              device: digest(secret),
+              dedicated: a.dedicated,
+            },
+          });
+        }
+        const id = a.action === "release" ? identity.terminal : a.id;
+        const target = await tx.terminal.findFirst({ where: { shop, id } });
+        if (!target) throw new BadRequestException("Terminal inexistente.");
+        const last = await tx.entry.findFirst({
+          where: {
+            shop,
+            terminal: id,
+            kind: { in: ["Abertura", "Fechamento"] },
+          },
+          orderBy: { id: "desc" },
+        });
+        if (last?.kind === "Abertura")
+          throw new BadRequestException(
+            "Feche o caixa deste terminal antes de mudar o modo.",
+          );
+        return tx.terminal.update({
+          where: { id },
+          data: { dedicated: a.action === "mode" && a.dedicated },
+        });
+      });
+      if (a.action === "register")
+        res.cookie("mc_device_" + identity.shop, secret, {
+          httpOnly: true,
+          sameSite: "strict",
+          secure: process.env.SECURE_COOKIE === "true",
+          maxAge: 34560000000,
+        });
+      const current =
+        a.action === "register" || target.device === identity.device;
+      for (const [key, s] of sessions)
+        if (s.shop === identity.shop && s.device === target.device)
+          sessions.delete(key);
+      if (current) sessions.delete(token(r));
+      return { current };
+    } catch (e) {
+      invalid(e);
+    }
+  }
+  @Post("activity") activity(@Req() r: any) {
+    const s = auth(r);
+    if (s.terminal && r.body?.active === true) s.idle = Date.now() + 300000;
+    return { ok: true };
+  }
+  @Post("switch") async switchOperator(
+    @Req() r: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    const s = auth(r);
+    if (!s.terminal) throw new UnauthorizedException();
+    const shop = await db.shop.findUniqueOrThrow({ where: { id: s.shop } });
+    allowed(shop);
+    const users = await db.member.findMany({
+      where: { shop: s.shop, active: true },
+      select: publicMember,
+      orderBy: { name: "asc" },
+    });
+    auth(r);
+    issue(r, res, s.shop);
+    return { name: shop.name, seats: shop.seats, users };
   }
   @Post("team") async team(@Req() r: any) {
     const session = auth(r);
@@ -290,7 +458,7 @@ class Store {
       async (tx) => {
         await scope(tx, session.shop);
         const me = await member(tx, session);
-        const shiftState = await shiftInfo(tx, me.id);
+        const shiftState = await shiftInfo(tx, me.id, session.terminal);
         const where = { shop: session.shop };
         const lower = z.coerce
           .number()
@@ -330,6 +498,38 @@ class Store {
           select: publicShop,
         });
         if (me.posOnly) {
+          const terminal = session.terminal
+            ? await tx.terminal.findUniqueOrThrow({
+                where: { id: session.terminal },
+                select: { id: true, name: true },
+              })
+            : null;
+          const managers = terminal
+            ? await tx.member.findMany({
+                where: { ...where, active: true, admin: true },
+                select: { name: true, id: true },
+              })
+            : [];
+          const sales =
+            terminal && shiftState.opening
+              ? await tx.entry.findMany({
+                  where: {
+                    ...where,
+                    terminal: terminal.id,
+                    operator: me.id,
+                    id: { gt: shiftState.opening },
+                    kind: { in: ["Venda", "Estorno"] },
+                  },
+                  select: {
+                    id: true,
+                    amount: true,
+                    kind: true,
+                    reference: true,
+                    created: true,
+                  },
+                  orderBy: { id: "desc" },
+                })
+              : [];
           const products = await tx.product.findMany({
             where,
             orderBy: { name: "asc" },
@@ -340,6 +540,9 @@ class Store {
             me,
             shop: { id: shop.id, name: shop.name },
             users: [me],
+            terminal,
+            managers,
+            sales,
             products,
             entries: [],
             contacts: [],
@@ -361,6 +564,16 @@ class Store {
         });
         return {
           me,
+          terminals: me.admin
+            ? (
+                await tx.terminal.findMany({ where, orderBy: { name: "asc" } })
+              ).map((t) => ({
+                id: t.id,
+                name: t.name,
+                dedicated: t.dedicated,
+                current: t.device === session.device,
+              }))
+            : [],
           shop,
           users,
           products,
@@ -390,12 +603,15 @@ class Store {
       if (!key.success)
         throw new BadRequestException("Atualize a página antes de continuar.");
       const opening = r.headers["x-opening"];
+      if (identity.terminal && r.body?.approval)
+        limit("approval:" + identity.shop);
       const saved = await save(
         db,
         r.body,
         identity,
         key.data,
         opening === undefined ? undefined : Number(opening),
+        r.body?.approval,
       );
       const { requestHash, requestId, margin, items, ...receipt } = saved;
       return {

@@ -19,6 +19,7 @@ try {
     "006_checkout",
     "007_first_access",
     "008_stock_drafts",
+    "009_terminals",
   ]) {
     for (const sql of readFileSync(
       "prisma/migrations/" + m + "/migration.sql",
@@ -54,10 +55,18 @@ try {
     } catch {}
     await wait(1000);
   }
-  const child = spawn(process.execPath, ["tests/screens.mjs"], {
-    env,
-    stdio: "inherit",
-  });
+  const child = spawn(
+    process.execPath,
+    [
+      process.argv.includes("--terminals")
+        ? "tests/terminals.mjs"
+        : "tests/screens.mjs",
+    ],
+    {
+      env,
+      stdio: "inherit",
+    },
+  );
   const status = await new Promise((resolve) => child.on("exit", resolve));
   if (status !== 0) throw Error("Falha no navegador");
 } finally {

@@ -1,4 +1,71 @@
 @import "tailwindcss";
+.dedicated .workspace {
+  margin-left: 0;
+}
+.dedicated .workspace main {
+  max-width: none;
+  padding-top: 16px;
+}
+.dedicated .heading {
+  display: none;
+}
+.devices h3,
+.counter b,
+.station-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.station-row {
+  padding: 10px 0;
+}
+.station-row > :first-child {
+  margin-right: auto;
+}
+.devices form {
+  max-width: 460px;
+  margin: 22px 0;
+}
+.devices small,
+.counter small {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.devices .station-row,
+.counter details {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.devices .station-row button,
+.counter button {
+  min-height: 38px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.counter summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 700;
+}
+.dedicated .counter {
+  margin-bottom: 12px;
+  padding: 10px 18px 14px;
+}
+@media (max-width: 650px) {
+  .counter .station-row b {
+    width: 100%;
+  }
+  .counter .station-row button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .dedicated .row {
+    flex-wrap: wrap;
+  }
+}
 .stock-tool {
   border: 1px solid #85999255;
   border-radius: 14px;
