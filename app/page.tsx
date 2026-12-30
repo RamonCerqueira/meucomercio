@@ -1,5 +1,6 @@
 "use client";
 import { LiveCounters } from "./live-counters";
+import { ClosedCounters } from "./closed-counters";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import {
   Devices,
@@ -1570,7 +1571,16 @@ export default function Home() {
           )}
           {error && !modal && <p role="alert">{error}</p>}
           {tab === 0 && data.me.admin && (
-            <LiveCounters key={owner} identity={owner} />
+            <>
+              <LiveCounters key={owner} identity={owner} />
+              <ClosedCounters
+                entries={entries}
+                terminals={data.terminals || []}
+                users={data.users}
+                busy={busy}
+                refresh={() => void run()}
+              />
+            </>
           )}
           {tab === 0 && (
             <>
