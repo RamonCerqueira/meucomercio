@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { fiscal } from "./fiscal";
 import { allowed, schedule, syncHealthy } from "./license";
 import "dotenv/config";
 import {
@@ -165,6 +166,16 @@ class Store {
         FROM terminals t JOIN LATERAL (SELECT kind,id,operator,created FROM entries WHERE shop=t.shop AND terminal=t.id AND kind IN ('Abertura','Fechamento') ORDER BY id DESC LIMIT 1) s ON s.kind='Abertura'
         JOIN members m ON m.shop=t.shop AND m.id=s.operator WHERE t.shop=${user.shop} ORDER BY t.name`;
     });
+  }
+  @Get("fiscal") async fiscalSettings(@Req() r: any) {
+    return fiscal(db, auth(r), null);
+  }
+  @Post("fiscal") async fiscalWrite(@Req() r: any) {
+    try {
+      return await fiscal(db, auth(r), r.body);
+    } catch (e) {
+      invalid(e);
+    }
   }
   @Get("health") async health() {
     await db.$queryRaw`SELECT 1`;
@@ -657,7 +668,11 @@ class Store {
 @Module({ controllers: [Store] })
 class App {}
 async function main() {
-  const app = await NestFactory.create(App);
+  const app =
+    await NestFactory.create<
+      import("@nestjs/platform-express").NestExpressApplication
+    >(App);
+  app.useBodyParser("json", { limit: "3mb" });
   app.getHttpServer().keepAliveTimeout = 65000;
   await app.listen(Number(process.env.API_PORT || 4312), "127.0.0.1");
   schedule(db, (id) => {

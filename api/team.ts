@@ -29,6 +29,7 @@ export const publicMember = {
   posOnly: true,
 };
 export const publicShop = {
+  document: true,
   id: true,
   name: true,
   code: true,

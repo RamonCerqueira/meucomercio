@@ -26,6 +26,7 @@ export type Gate = {
 };
 export type Account = {
   shop: {
+    document?: string | null;
     name: string;
     code: string;
     seats: number;

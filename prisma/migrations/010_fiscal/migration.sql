@@ -1,0 +1,10 @@
+BEGIN;
+CREATE TABLE fiscal_settings(shop integer PRIMARY KEY REFERENCES shops(id), config jsonb NOT NULL);
+CREATE TABLE fiscal_invoices(shop integer NOT NULL REFERENCES shops(id), key text NOT NULL, xml text NOT NULL, PRIMARY KEY(shop,key));
+ALTER TABLE fiscal_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fiscal_settings FORCE ROW LEVEL SECURITY;
+ALTER TABLE fiscal_invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fiscal_invoices FORCE ROW LEVEL SECURITY;
+CREATE POLICY scoped ON fiscal_settings USING(shop=nullif(current_setting('app.shop',true),'')::int);
+CREATE POLICY scoped ON fiscal_invoices USING(shop=nullif(current_setting('app.shop',true),'')::int);
+COMMIT;

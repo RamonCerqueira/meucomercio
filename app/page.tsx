@@ -1,5 +1,6 @@
 "use client";
 import { LiveCounters } from "./live-counters";
+import { Fiscal } from "./fiscal";
 import { ClosedCounters } from "./closed-counters";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import {
@@ -1896,6 +1897,13 @@ export default function Home() {
               )}
             </div>
           )}
+          {tab === 4 && data.me.admin && data.shop.document?.length === 14 && (
+            <Fiscal
+              identity={owner}
+              products={products}
+              refresh={() => void run()}
+            />
+          )}
           {tab === 4 &&
             history(
               entries.filter((e) => e.kind === "Compra"),
@@ -2219,6 +2227,14 @@ export default function Home() {
           {tab === 11 && (
             <>
               <Team data={data} busy={busy} run={run} />
+              {data.me.admin && data.shop.document?.length === 14 && (
+                <Fiscal
+                  identity={owner}
+                  products={products}
+                  config
+                  refresh={() => void run()}
+                />
+              )}
               {data.me.admin && (
                 <Devices
                   stations={data.terminals || []}
