@@ -432,6 +432,7 @@ test("Venda, estoque, concorrência e caixa", async () => {
       method: "Pix",
     });
     const volume = 3000;
+    {
     await db.shop.update({
       where: { id: 1 },
       data: { document: "12345678901" },
@@ -471,6 +472,7 @@ test("Venda, estoque, concorrência e caixa", async () => {
     await fiscal(db, identity, receipt);
     await assert.rejects(fiscal(db, identity, receipt), /já foi importada/);
     assert.equal((await first()).stock, before.stock + 12);
+    }
     const version = randomUUID();
     const initial = {
       base: null,
