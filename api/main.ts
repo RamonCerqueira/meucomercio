@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import { fiscal } from "./fiscal";
+import { authority } from "./issuance";
 import { allowed, schedule, syncHealthy } from "./license";
 import "dotenv/config";
 import {
@@ -172,6 +173,10 @@ class Store {
   }
   @Post("fiscal") async fiscalWrite(@Req() r: any) {
     try {
+      if (
+        ["issue", "status", "credential", "template"].includes(r.body?.action)
+      )
+        return await authority(db, auth(r), r.body);
       return await fiscal(db, auth(r), r.body);
     } catch (e) {
       invalid(e);
@@ -564,7 +569,11 @@ class Store {
           return {
             shiftState,
             me,
-            shop: { id: shop.id, name: shop.name },
+            shop: {
+              id: shop.id,
+              name: shop.name,
+              fiscalCompany: shop.document?.length === 14,
+            },
             users: [me],
             registered: !!session.device,
             terminal,

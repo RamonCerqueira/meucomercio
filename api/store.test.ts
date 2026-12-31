@@ -28,6 +28,7 @@ test("Venda, estoque, concorrência e caixa", async () => {
       "008_stock_drafts",
       "009_terminals",
       "010_fiscal",
+      "011_fiscal_issue",
     ])
       for (const sql of readFileSync(
         `prisma/migrations/${migration}/migration.sql`,
@@ -433,45 +434,56 @@ test("Venda, estoque, concorrência e caixa", async () => {
     });
     const volume = 3000;
     {
-    await db.shop.update({
-      where: { id: 1 },
-      data: { document: "12345678901" },
-    });
-    await assert.rejects(fiscal(db, identity, null), /CNPJ/);
-    const doc = "12345678000195",
-      issuer = "11111111000191",
-      key = "352612" + issuer + "550010000000011234567890";
-    await db.shop.update({ where: { id: 1 }, data: { document: doc } });
-    await fiscal(db, identity, {
-      action: "settings",
-      config: { cnpj: doc, name: "Loja Teste", uf: "SP", crt: "1", ie: "1234" },
-    });
-    const xml =
-      '<nfeProc><NFe><infNFe Id="NFe' +
-      key +
-      '"><ide><mod>55</mod><tpAmb>1</tpAmb></ide><emit><CNPJ>' +
-      issuer +
-      "</CNPJ><xNome>Fornecedor</xNome></emit><dest><CNPJ>" +
-      doc +
-      '</CNPJ></dest><det nItem="1"><prod><cProd>A</cProd><xProd>Caixa</xProd><qCom>2</qCom><vProd>3.00</vProd><uCom>CX</uCom></prod></det></infNFe></NFe><protNFe><infProt><chNFe>' +
-      key +
-      "</chNFe><tpAmb>1</tpAmb><cStat>100</cStat><nProt>123456789012345</nProt></infProt></protNFe></nfeProc>";
-    const before = await first();
-    const receipt = {
-      action: "import",
-      xml,
-      links: [{ number: "1", id: before.id, quantity: 12 }],
-    };
-    await assert.rejects(
-      fiscal(db, identity, {
-        ...receipt,
-        xml: xml.replace("<dest><CNPJ>" + doc, "<dest><CNPJ>" + issuer),
-      }),
-      /destinatário/,
-    );
-    await fiscal(db, identity, receipt);
-    await assert.rejects(fiscal(db, identity, receipt), /já foi importada/);
-    assert.equal((await first()).stock, before.stock + 12);
+      await db.shop.update({
+        where: { id: 1 },
+        data: { document: "12345678901" },
+      });
+      await assert.rejects(fiscal(db, identity, null), /CNPJ/);
+      const doc = "12345678000195",
+        issuer = "11111111000191",
+        key = "352612" + issuer + "550010000000011234567890";
+      await db.shop.update({ where: { id: 1 }, data: { document: doc } });
+      await fiscal(db, identity, {
+        action: "settings",
+        config: {
+          cnpj: doc,
+          name: "Loja Teste",
+          uf: "SP",
+          crt: "1",
+          ie: "1234",
+        },
+      });
+      const xml =
+        '<nfeProc><NFe><infNFe Id="NFe' +
+        key +
+        '"><ide><mod>55</mod><tpAmb>1</tpAmb></ide><emit><CNPJ>' +
+        issuer +
+        "</CNPJ><xNome>Fornecedor</xNome></emit><dest><CNPJ>" +
+        doc +
+        '</CNPJ></dest><det nItem="1"><prod><cProd>A</cProd><xProd>Caixa</xProd><qCom>2</qCom><vProd>3.00</vProd><uCom>CX</uCom></prod></det></infNFe></NFe><protNFe><infProt><chNFe>' +
+        key +
+        "</chNFe><tpAmb>1</tpAmb><cStat>100</cStat><nProt>123456789012345</nProt></infProt></protNFe></nfeProc>";
+      const before = await first();
+      const receipt = {
+        action: "import",
+        xml,
+        links: [{ number: "1", id: before.id, quantity: 12 }],
+      };
+      await assert.rejects(
+        fiscal(db, identity, {
+          ...receipt,
+          xml: xml.replace("<dest><CNPJ>" + doc, "<dest><CNPJ>" + issuer),
+        }),
+        /destinatário/,
+      );
+      await assert.rejects(fiscal(db, identity, receipt), /A1/);
+      const confirmed = async () => ({ authorized: true });
+      await fiscal(db, identity, receipt, confirmed);
+      await assert.rejects(
+        fiscal(db, identity, receipt, confirmed),
+        /já foi importada/,
+      );
+      assert.equal((await first()).stock, before.stock + 12);
     }
     const version = randomUUID();
     const initial = {

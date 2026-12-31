@@ -1,0 +1,14 @@
+BEGIN;
+CREATE TABLE fiscal_secrets(shop integer PRIMARY KEY REFERENCES shops(id), sealed text NOT NULL);
+CREATE TABLE fiscal_templates(shop integer NOT NULL REFERENCES shops(id), model integer NOT NULL, environment integer NOT NULL, template text NOT NULL, next_number integer NOT NULL CHECK(next_number>0),series integer NOT NULL,PRIMARY KEY(shop,model,environment));
+ALTER TABLE fiscal_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fiscal_templates FORCE ROW LEVEL SECURITY;
+CREATE POLICY scoped ON fiscal_templates USING(shop=nullif(current_setting('app.shop',true),'')::int);
+CREATE TABLE fiscal_issues(id serial PRIMARY KEY, shop integer NOT NULL REFERENCES shops(id), sale integer NOT NULL, model integer NOT NULL, environment integer NOT NULL, access_key text NOT NULL, signed_xml text NOT NULL, result jsonb, UNIQUE(shop,sale,environment), UNIQUE(shop,environment,access_key), FOREIGN KEY(shop,sale) REFERENCES entries(shop,id));
+ALTER TABLE fiscal_secrets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fiscal_secrets FORCE ROW LEVEL SECURITY;
+ALTER TABLE fiscal_issues ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fiscal_issues FORCE ROW LEVEL SECURITY;
+CREATE POLICY scoped ON fiscal_secrets USING(shop=nullif(current_setting('app.shop',true),'')::int);
+CREATE POLICY scoped ON fiscal_issues USING(shop=nullif(current_setting('app.shop',true),'')::int);
+COMMIT;

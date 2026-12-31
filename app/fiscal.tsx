@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { CertificateSettings } from "./issuance";
 type Item = {
   number: string;
   name: string;
@@ -253,6 +254,7 @@ export function Fiscal({
           )}
         </>
       )}
+      {config && <CertificateSettings identity={identity} />}
       {message && <p role="status">{message}</p>}
     </section>
   );

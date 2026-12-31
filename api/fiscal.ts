@@ -1,4 +1,5 @@
 import { XMLParser, XMLValidator } from "fast-xml-parser";
+import { authority } from "./issuance";
 import { PrismaClient } from "@prisma/client";
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { z } from "zod";
@@ -100,13 +101,19 @@ export function parseInvoice(xml: string) {
     fail("Itens repetidos.");
   return {
     key,
+    protocol: String(protocol.nProt),
     issuer: String(n.emit.CNPJ),
     supplier: String(n.emit.xNome),
     recipient: String(n.dest?.CNPJ || ""),
     items,
   };
 }
-export async function fiscal(db: PrismaClient, user: Identity, body: any) {
+export async function fiscal(
+  db: PrismaClient,
+  user: Identity,
+  body: any,
+  verify = authority,
+) {
   return db.$transaction(
     async (tx) => {
       await scope(tx, user.shop);
@@ -136,6 +143,12 @@ export async function fiscal(db: PrismaClient, user: Identity, body: any) {
       const note = parseInvoice(xml);
       if (note.recipient !== row.config.cnpj)
         fail("O destinatário do XML é diferente do CNPJ configurado.");
+      await verify(db, user, {
+        action: "verify",
+        xml,
+        key: note.key,
+        protocol: note.protocol,
+      });
       if (body.action === "preview") return note;
       if (body.action !== "import") fail("Operação inválida.");
       const links = z

@@ -1,6 +1,7 @@
 "use client";
 import { LiveCounters } from "./live-counters";
 import { Fiscal } from "./fiscal";
+import { Issue } from "./issuance";
 import { ClosedCounters } from "./closed-counters";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import {
@@ -2747,6 +2748,16 @@ export default function Home() {
             )}
             {modal === "Comprovante" && ref && (
               <>
+                {ref.kind === "Venda" &&
+                  (data.shop.document?.length === 14 ||
+                    data.shop.fiscalCompany) && (
+                    <Issue
+                      key={ref.id}
+                      identity={owner}
+                      sale={ref.id}
+                      admin={data.me.admin}
+                    />
+                  )}
                 <h3>{shop}</h3>
                 {data.terminal && (
                   <small>

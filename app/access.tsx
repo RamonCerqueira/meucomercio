@@ -26,6 +26,7 @@ export type Gate = {
 };
 export type Account = {
   shop: {
+    fiscalCompany?: boolean;
     document?: string | null;
     name: string;
     code: string;
