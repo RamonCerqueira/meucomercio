@@ -34,6 +34,7 @@ function processFiscal(array $r): array {
     if ($a==='verify'){
        $doc=xmlDoc($r['xml']); $x=new DOMXPath($doc); $x->registerNamespace('n','http://www.portalfiscal.inf.br/nfe');$x->registerNamespace('d','http://www.w3.org/2000/09/xmldsig#');
        $base='/n:nfeProc/n:NFe';
+       if(!$doc->schemaValidate('/opt/mc-fiscal/vendor/nfephp-org/sped-nfe/schemes/PL_010_V1.30/procNFe_v4.00.xsd'))throw new DomainException('XML de entrada incompatível com o esquema fiscal.');
        $key=$r['key'];
        if(one($x,$base.'/n:infNFe/@Id')!=='NFe'.$key || one($x,$base.'/d:Signature/d:SignedInfo/d:Reference/@URI')!=='#NFe'.$key || $x->query('//*[local-name()="infNFe" or local-name()="Signature"]')->length!==2)throw new DomainException('Referência da assinatura inválida.');
        $signed=$doc->saveXML($x->query($base)->item(0));

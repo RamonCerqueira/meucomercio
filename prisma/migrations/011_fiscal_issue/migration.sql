@@ -8,6 +8,7 @@ CREATE TABLE fiscal_issues(id serial PRIMARY KEY, shop integer NOT NULL REFERENC
 ALTER TABLE fiscal_secrets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fiscal_secrets FORCE ROW LEVEL SECURITY;
 ALTER TABLE fiscal_issues ENABLE ROW LEVEL SECURITY;
+CREATE UNIQUE INDEX fiscal_issue_number ON fiscal_issues(shop,environment,model,substring(access_key from 23 for 12));
 ALTER TABLE fiscal_issues FORCE ROW LEVEL SECURITY;
 CREATE POLICY scoped ON fiscal_secrets USING(shop=nullif(current_setting('app.shop',true),'')::int);
 CREATE POLICY scoped ON fiscal_issues USING(shop=nullif(current_setting('app.shop',true),'')::int);

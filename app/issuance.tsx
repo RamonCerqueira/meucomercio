@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 async function fiscalRequest(identity: string, body: unknown) {
   const r = await fetch("/api/fiscal", {
     method: "POST",
@@ -10,11 +10,28 @@ async function fiscalRequest(identity: string, body: unknown) {
   return data;
 }
 export function CertificateSettings({ identity }: { identity: string }) {
+  const [current, currentEnv] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    fiscalRequest(identity, { action: "environment" })
+      .then((v) => {
+        if (live) currentEnv(v.environment);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [identity]);
   const [busy, lock] = useState(false),
     [message, tell] = useState("");
   return (
     <details className="stock-tool">
       <summary>Certificado A1 e ambiente SEFAZ</summary>
+      <p>
+        {current
+          ? "A1 cadastrado · " + (current === "1" ? "Produção" : "Homologação")
+          : "Carregue o certificado digital e informe a senha do arquivo."}
+      </p>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -38,6 +55,7 @@ export function CertificateSettings({ identity }: { identity: string }) {
               },
             });
             tell("Certificado conferido e credenciais salvas.");
+            currentEnv(String(f.get("environment")));
             form.reset();
           } catch (error) {
             tell((error as Error).message);
@@ -131,6 +149,24 @@ export function Issue({
     [busy, lock] = useState(false),
     [message, tell] = useState(""),
     [result, set] = useState<{ xml: string; protocol: string }>();
+  const [environment, env] = useState("");
+  useEffect(() => {
+    let active = true;
+    fiscalRequest(identity, { action: "environment" })
+      .then((v) => {
+        if (active) {
+          env(v.environment || "");
+          if (!v.environment)
+            tell("Cadastre o certificado A1 da loja para emitir.");
+        }
+      })
+      .catch((e) => {
+        if (active) tell(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [identity]);
   const [destination, edit] = useState<Record<string, string>>({});
   async function submit(action: string) {
     lock(true);
@@ -155,6 +191,13 @@ export function Issue({
   return (
     <details className="stock-tool">
       <summary>Documento fiscal da venda #{sale}</summary>
+      {environment && (
+        <p>
+          {environment === "1"
+            ? "Produção · documento com valor fiscal"
+            : "Homologação · documento de teste"}
+        </p>
+      )}
       <label>
         Modelo
         <select value={model} onChange={(e) => select(Number(e.target.value))}>
@@ -207,7 +250,7 @@ export function Issue({
       <div className="actions">
         <button
           type="button"
-          disabled={busy || !!result}
+          disabled={busy || !!result || !environment}
           onClick={() => {
             if (
               confirm(

@@ -82,7 +82,10 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
   const data = await db.$transaction(async (tx) => {
     await scope(tx, shop);
     const actor = await member(tx, user);
-    if (!actor.admin && !["issue", "status"].includes(body.action))
+    if (
+      !actor.admin &&
+      !["issue", "status", "environment"].includes(body.action)
+    )
       throw new ForbiddenException();
     const [cfg] = await tx.$queryRaw<
       {
@@ -120,6 +123,10 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
     });
     return { saved: true };
   }
+  if (body.action === "environment")
+    return {
+      environment: data.sealed ? unseal(data.sealed, shop).environment : null,
+    };
   if (!data.sealed)
     throw new BadRequestException("Configure o certificado A1 da loja.");
   const vault = unseal(data.sealed, shop),
@@ -190,7 +197,13 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
         const [existing] = await tx.$queryRaw<
           Document[]
         >`SELECT * FROM fiscal_issues WHERE shop=${shop} AND sale=${sale} AND environment=${env}`;
-        if (existing) return { ...existing, fresh: false };
+        if (existing) {
+          if (body.action === "issue" && body.model !== existing.model)
+            throw new BadRequestException(
+              "Esta venda já possui uma emissão em outro modelo. Consulte a emissão.",
+            );
+          return { ...existing, fresh: false };
+        }
         if (body.action !== "issue")
           throw new BadRequestException("Ainda não há emissão neste ambiente.");
         if (
