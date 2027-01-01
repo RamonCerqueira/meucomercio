@@ -541,6 +541,97 @@ test("Venda, estoque, concorrência e caixa", async () => {
         volume,
       );
     });
+    {
+      await save(db, {
+        kind: "Cadastro",
+        sku: "FISCAL-ST",
+        name: "Produto fiscal",
+        unit: "UN",
+        price: 10000,
+        cost: 1000,
+        stock: 2,
+        minimum: 0,
+        fiscal: {
+          ncm: "48202000",
+          cest: "0100100",
+          cfop: "5102",
+          origin: "0",
+          icms: "202",
+          pis: "07",
+          cofins: "07",
+          stMva: 40,
+          stRate: 18,
+          stFcpRate: 2,
+          ipi: "50",
+          ipiCode: "999",
+          ipiRate: 5,
+          ipi2027Exception: "ZFM",
+          validFrom: "2026-01-01",
+          validUntil: "2027-12-31",
+        },
+      });
+      const p = await db.$transaction(async (tx) => {
+        await scope(tx, 1);
+        return tx.product.findFirstOrThrow({ where: { sku: "FISCAL-ST" } });
+      });
+      const checkout = {
+        model: 55,
+        recipient: {
+          cnpj: "12345678000195",
+          name: "Teste",
+          ie: "",
+          address: {
+            xLgr: "Rua A",
+            nro: "1",
+            xBairro: "Centro",
+            cMun: "3550308",
+            xMun: "Sao Paulo",
+            UF: "SP",
+            CEP: "01001000",
+          },
+        },
+      };
+      const sale = {
+        kind: "Venda",
+        method: "Dinheiro",
+        items: [{ id: p.id, q: 1, price: p.price }],
+        fiscalCheckout: { ...checkout, expected: 1 },
+      };
+      await assert.rejects(save(db, sale), /Total fiscal/);
+      assert.equal(
+        (
+          await db.$transaction(async (tx) => {
+            await scope(tx, 1);
+            return tx.product.findUniqueOrThrow({ where: { id: p.id } });
+          })
+        ).stock,
+        2,
+      );
+      const request = randomUUID();
+      const completed = await persist(
+        db,
+        { ...sale, fiscalCheckout: { ...checkout, expected: 13440 } },
+        identity,
+        request,
+      );
+      assert.equal(completed.amount, 13440);
+      assert.equal(
+        (completed.payments as Record<string, number>).Dinheiro,
+        13440,
+      );
+      assert.equal((completed.items as any[])[0].fiscalQuote.total, 13440);
+      assert.equal(
+        (
+          await persist(
+            db,
+            { ...sale, fiscalCheckout: { ...checkout, expected: 13440 } },
+            identity,
+            request,
+          )
+        ).id,
+        completed.id,
+      );
+    }
   } finally {
     await db.$executeRawUnsafe("DROP SCHEMA " + schema + " CASCADE");
     await db.$disconnect();

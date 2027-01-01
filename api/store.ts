@@ -640,11 +640,23 @@ export function save(
             .reduce((n, i) => n + value(i), 0);
           const allocated = (n: number) =>
             Number((BigInt(n) * BigInt(base.amount)) / BigInt(total));
-          const net = allocated(before + value(row)) - allocated(before);
+          const taxLine = lines[0]?.fiscalQuote?.items.find(
+            (i) => i.id === row.id,
+          );
+          const net = taxLine
+            ? taxLine.net + taxLine.extra
+            : allocated(before + value(row)) - allocated(before);
           const part = (n: number) =>
             Number((BigInt(net) * BigInt(n)) / BigInt(row.q));
           amount = part(returned) - part(returned + a.q);
           margin = amount + row.cost * a.q;
+          if (taxLine)
+            margin =
+              -(
+                Math.floor((taxLine.net * (returned + a.q)) / row.q) -
+                Math.floor((taxLine.net * returned) / row.q)
+              ) +
+              row.cost * a.q;
           payment = base.method;
           label =
             "#" + base.id + " • " + a.q + " × " + row.name + " • " + a.label;
@@ -848,6 +860,8 @@ export function save(
         amount -= discount;
         margin -= discount;
         if (a.fiscalCheckout) {
+          if (a.fiscalCheckout.model === 55 && !actor.admin)
+            throw new ForbiddenException();
           const quote = await checkoutTax(tx, identity.shop, {
             checkout: a.fiscalCheckout,
             items: a.items,

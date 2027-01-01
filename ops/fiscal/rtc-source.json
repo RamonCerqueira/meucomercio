@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/ReceitaFederal/calculadora-rtc-regime-regular",
+  "revision": "ff5ac61d7cc3a6f74165a77c855739b4d454ae28",
+  "application": "1.8.0",
+  "database": "V0078",
+  "databaseDate": "2026-12-31",
+  "listener": "127.0.0.1:14315",
+  "java": "25",
+  "installedAt": "/opt/mc-rtc"
+}

@@ -102,7 +102,7 @@ const product = {
   barcode: "",
   fiscal: r,
 };
-const items = [{ id: 1, q: 1, price: 10000, rebate: 0 }];
+const items = [{ id: 1, name: "Produto Teste", q: 1, price: 10000, rebate: 0 }];
 async function check(model, f, recipient, date = "2027-01-01T12:00:00-03:00") {
   const products = [{ ...product, fiscal: f }];
   const quote = await calculateTaxes(

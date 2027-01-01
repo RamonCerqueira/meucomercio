@@ -422,8 +422,9 @@ export async function calculateTaxes(
     snapshot.isTotal = root.total?.ISTot;
     if (!snapshot.rtcTotal) fail("Totais IBS/CBS ausentes na calculadora.");
     snapshot.rtcVersion =
-      r.headers.get("x-versao-aplicacao") ||
-      "ReceitaFederal " + String(result.oper?.versao || "");
+      [r.headers.get("x-calc-app-version"), r.headers.get("x-calc-db-version")]
+        .filter(Boolean)
+        .join("/") || "ReceitaFederal " + String(result.oper?.versao || "");
     snapshot.extra = snapshot.items.reduce((s, i) => s + i.extra, 0);
   }
   snapshot.total = snapshot.baseAmount + snapshot.extra;

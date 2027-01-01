@@ -1,0 +1,15 @@
+[Unit]
+Description=Calculadora oficial RTC local do Meu Comercio
+After=network.target
+[Service]
+User=mc-rtc
+WorkingDirectory=/opt/mc-rtc
+ExecStart=/opt/mc-jdk25/bin/java -Xms96m -Xmx640m -jar /opt/mc-rtc/target/api-regime-geral.jar --spring.profiles.active=offline --server.address=127.0.0.1 --server.port=14315 --management.server.address=127.0.0.1 --management.server.port=14316
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+[Install]
+WantedBy=multi-user.target

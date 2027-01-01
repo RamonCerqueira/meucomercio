@@ -65,7 +65,11 @@ export async function previewTax(
   return db.$transaction(
     async (tx) => {
       await scope(tx, user.shop);
-      await member(tx, user);
+      const actor = await member(tx, user);
+      if ((body as any)?.checkout?.model === 55 && !actor.admin)
+        throw new BadRequestException(
+          "NF-e de saída exige perfil de administrador.",
+        );
       return checkoutTax(tx, user.shop, body);
     },
     { timeout: 45000 },

@@ -13,7 +13,11 @@ import { member, scope, type Identity } from "./team";
 import { templateInfo, buildInvoice } from "./fiscal-template";
 import { catalogTemplate } from "./catalog-invoice";
 import { advancedInvoice } from "./advanced-invoice";
-import type { TaxSnapshot } from "./tax-calculation";
+import {
+  calculateTaxes,
+  fiscalCheckout,
+  type TaxSnapshot,
+} from "./tax-calculation";
 const vaultSchema = z.object({
   pfx: z.string().min(16).max(800000),
   password: z.string().max(512),
@@ -262,7 +266,19 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
             throw new BadRequestException(
               "Configure a série e a numeração para este ambiente.",
             );
-          const snapshot = items[0].fiscalQuote;
+          const snapshot =
+            items[0].fiscalQuote ||
+            (await calculateTaxes(
+              config,
+              products,
+              items,
+              receipt.discount - items.reduce((s, i) => s + (i.rebate || 0), 0),
+              fiscalCheckout.parse({ model, recipient: body.recipient }),
+            ));
+          if (snapshot.total !== receipt.amount)
+            throw new BadRequestException(
+              "Esta venda exige tributos adicionais. Use Calcular e preparar nota fiscal antes de confirmar o pagamento.",
+            );
           if (snapshot && snapshot.model !== model)
             throw new BadRequestException(
               "Escolha o modelo fiscal calculado na venda.",
