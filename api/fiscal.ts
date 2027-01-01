@@ -9,6 +9,20 @@ const fail = (message: string): never => {
 };
 const cnpj = z.string().regex(/^\d{14}$/);
 const settings = z.object({
+  xLgr: z.string().max(60).default(""),
+  nro: z.string().max(60).default(""),
+  xBairro: z.string().max(60).default(""),
+  cMun: z
+    .string()
+    .regex(/^\d{7}$/)
+    .or(z.literal(""))
+    .default(""),
+  xMun: z.string().max(60).default(""),
+  CEP: z
+    .string()
+    .regex(/^\d{8}$/)
+    .or(z.literal(""))
+    .default(""),
   cnpj,
   uf: z.enum([
     "AC",

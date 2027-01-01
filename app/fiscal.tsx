@@ -92,6 +92,12 @@ export function Fiscal({
               uf: "UF",
               ie: "Inscrição estadual",
               crt: "Código de regime tributário (1 a 4)",
+              xLgr: "Logradouro",
+              nro: "Número",
+              xBairro: "Bairro",
+              cMun: "Código IBGE do município",
+              xMun: "Município",
+              CEP: "CEP (8 dígitos)",
             }).map(([k, label]) => (
               <label key={k}>
                 {label}

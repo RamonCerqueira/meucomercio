@@ -22,6 +22,7 @@ try {
     "009_terminals",
     "010_fiscal",
     "011_fiscal_issue",
+    "012_product_fiscal",
   ]) {
     for (const sql of readFileSync(
       "prisma/migrations/" + m + "/migration.sql",

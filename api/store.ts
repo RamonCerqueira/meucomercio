@@ -9,6 +9,7 @@ import {
   type ListKey,
 } from "./catalog";
 import { z } from "zod";
+import { productFiscal } from "./product-fiscal";
 import { readDraft, deleteDraft } from "./draft";
 import { createHash } from "node:crypto";
 import { ForbiddenException } from "@nestjs/common";
@@ -16,6 +17,7 @@ const num = z.number().int().min(0).max(99999999),
   positive = num.min(1),
   str = z.string().trim().min(1).max(120);
 const product = z.object({
+  fiscal: z.union([productFiscal, z.object({}).strict()]).optional(),
   name: str,
   sku: str,
   price: positive,

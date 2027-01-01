@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { buildInvoice } from "../dist/fiscal-template.js";
+import { catalogTemplate } from "../dist/catalog-invoice.js";
 const cnpj = "12345678000195",
   name = "COMERCIO TESTE",
   uf = "SP";
@@ -101,7 +102,23 @@ for (const model of [55, 65]) {
     ) +
     "</ICMSTot></total></infNFe></NFe>";
   const xml = buildInvoice(
-    template,
+    catalogTemplate({ ...config, ...address }, model, 1, [
+      {
+        id: 1,
+        sku: "A",
+        name: "Teste",
+        unit: "UN",
+        barcode: "",
+        fiscal: {
+          ncm: "48202000",
+          cfop: "5102",
+          origin: "0",
+          icms: "102",
+          pis: "07",
+          cofins: "07",
+        },
+      },
+    ]),
     42,
     2,
     [{ id: 1, name: "Teste", q: 2, price: 500 }],

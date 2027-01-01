@@ -1,6 +1,7 @@
 "use client";
 import { LiveCounters } from "./live-counters";
 import { Fiscal } from "./fiscal";
+import { ProductFiscal } from "./product-fiscal";
 import { Issue } from "./issuance";
 import { ClosedCounters } from "./closed-counters";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
@@ -736,6 +737,16 @@ export default function Home() {
       new FormData(e.currentTarget),
     );
     if (!data) return;
+    if (modal === "Cadastro" || modal === "Edição") {
+      const fiscal = Object.fromEntries(
+        Object.entries(f)
+          .filter(([k]) => k.startsWith("fiscal."))
+          .map(([k, v]) => [k.slice(7), v]),
+      );
+      for (const k of Object.keys(f)) if (k.startsWith("fiscal.")) delete f[k];
+      if (Object.values(fiscal).some((v) => v !== "")) f.fiscal = fiscal;
+      else if (data.shop.document?.length === 14) f.fiscal = {};
+    }
     const approval = f.authorization
       ? { id: Number(f.manager), password: String(f.authorization) }
       : undefined;
@@ -2342,6 +2353,9 @@ export default function Home() {
             {["Cadastro", "Edição"].includes(modal) && (
               <>
                 {field("name", "Nome do produto", item?.name)}
+                {data.shop.document?.length === 14 && (
+                  <ProductFiscal key={item?.id || "new"} value={item?.fiscal} />
+                )}
                 <div className="pair">
                   {field("sku", "Código interno", item?.sku)}
                   {field(

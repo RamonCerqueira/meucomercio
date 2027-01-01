@@ -174,9 +174,14 @@ class Store {
   @Post("fiscal") async fiscalWrite(@Req() r: any) {
     try {
       if (
-        ["issue", "status", "credential", "template", "environment"].includes(
-          r.body?.action,
-        )
+        [
+          "issue",
+          "status",
+          "credential",
+          "template",
+          "environment",
+          "sequence",
+        ].includes(r.body?.action)
       )
         return await authority(db, auth(r), r.body);
       return await fiscal(db, auth(r), r.body);

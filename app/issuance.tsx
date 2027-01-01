@@ -100,13 +100,13 @@ export function CertificateSettings({ identity }: { identity: string }) {
           const f = new FormData(e.currentTarget);
           lock(true);
           try {
-            const xml = await (f.get("template") as File).text();
             await fiscalRequest(identity, {
-              action: "template",
-              xml,
+              action: "sequence",
+              model: Number(f.get("model")),
+              series: Number(f.get("series")),
               next: Number(f.get("next")),
             });
-            tell("Modelo e numeração salvos para este ambiente.");
+            tell("Série e numeração salvas para este ambiente.");
           } catch (err) {
             tell((err as Error).message);
           } finally {
@@ -116,20 +116,25 @@ export function CertificateSettings({ identity }: { identity: string }) {
       >
         <h4>Emissão a partir da venda</h4>
         <p>
-          Cadastre um XML modelo sem assinatura por modelo de documento e
-          ambiente, com endereço do emitente, série e regras tributárias
-          revisadas para cada SKU. As quantidades e os pagamentos virão da
-          venda. A numeração da série deve ser exclusiva deste sistema.
+          Configure uma série exclusiva deste sistema para cada modelo e
+          ambiente. As regras fiscais serão lidas do cadastro dos produtos.
         </p>
         <label>
-          Modelo XML revisado
-          <input type="file" name="template" accept=".xml" required />
+          Documento
+          <select name="model">
+            <option value="65">NFC-e</option>
+            <option value="55">NF-e</option>
+          </select>
+        </label>
+        <label>
+          Série
+          <input required name="series" type="number" min="1" max="999" />
         </label>
         <label>
           Próximo número da série
           <input type="number" name="next" min="1" max="999999999" required />
         </label>
-        <button disabled={busy}>Salvar modelo e sequência</button>
+        <button disabled={busy}>Salvar série e sequência</button>
       </form>
       <p role="status">{message}</p>
     </details>

@@ -35,9 +35,9 @@ export function templateInfo(xml: string) {
     if (
       Object.keys(groups).some((k) => !["ICMS", "PIS", "COFINS"].includes(k)) ||
       Object.keys(icms).length !== 1 ||
-      !["ICMSSN102", "ICMS40"].includes(Object.keys(icms)[0]) ||
-      !groups.PIS?.PISNT ||
-      !groups.COFINS?.COFINSNT
+      !["ICMSSN102", "ICMS40", "ICMS00"].includes(Object.keys(icms)[0]) ||
+      !(groups.PIS?.PISNT || groups.PIS?.PISAliq) ||
+      !(groups.COFINS?.COFINSNT || groups.COFINS?.COFINSAliq)
     )
       invalid(
         "Use emissão por XML para produtos com cálculo de tributos, ST ou outros grupos fiscais.",
@@ -139,7 +139,27 @@ export function buildInvoice(
     delete prod.vDesc;
     if (discount) prod.vDesc = total(discount);
     prod.indTot = "1";
-    return { "@_nItem": index + 1, prod, imposto: line.imposto };
+    const imposto = structuredClone(line.imposto);
+    const base = value - discount;
+    let icms = 0;
+    if (imposto.ICMS.ICMS00) {
+      const group = imposto.ICMS.ICMS00;
+      icms = Math.round((base * Number(group.pICMS)) / 100);
+      group.vBC = total(base);
+      group.vICMS = total(icms);
+    }
+    for (const tag of ["PIS", "COFINS"]) {
+      const group = imposto[tag]?.[tag + "Aliq"];
+      if (group) {
+        group.vBC = total(Math.max(0, base - icms));
+        group["v" + tag] = total(
+          Math.round(
+            (Math.max(0, base - icms) * Number(group["p" + tag])) / 100,
+          ),
+        );
+      }
+    }
+    return { "@_nItem": index + 1, prod, imposto };
   });
   const now = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 19),
     code = String(randomInt(10000000, 100000000));
@@ -224,6 +244,39 @@ export function buildInvoice(
             vProd: total(gross),
             vDesc: total(gross - amount),
             vNF: total(amount),
+            vBC: total(
+              det.reduce(
+                (s, l) =>
+                  s + Math.round(Number(l.imposto.ICMS.ICMS00?.vBC || 0) * 100),
+                0,
+              ),
+            ),
+            vICMS: total(
+              det.reduce(
+                (s, l) =>
+                  s +
+                  Math.round(Number(l.imposto.ICMS.ICMS00?.vICMS || 0) * 100),
+                0,
+              ),
+            ),
+            vPIS: total(
+              det.reduce(
+                (s, l) =>
+                  s +
+                  Math.round(Number(l.imposto.PIS.PISAliq?.vPIS || 0) * 100),
+                0,
+              ),
+            ),
+            vCOFINS: total(
+              det.reduce(
+                (s, l) =>
+                  s +
+                  Math.round(
+                    Number(l.imposto.COFINS.COFINSAliq?.vCOFINS || 0) * 100,
+                  ),
+                0,
+              ),
+            ),
           },
         },
         transp: { modFrete: "9" },

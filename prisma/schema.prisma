@@ -19,6 +19,7 @@ datasource db {
 }
 
 model Product {
+  fiscal Json @default("{}")
   shop     Int     @default(dbgenerated())
   id       Int     @id @default(autoincrement())
   name     String

@@ -11,6 +11,7 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { z } from "zod";
 import { member, scope, type Identity } from "./team";
 import { templateInfo, buildInvoice } from "./fiscal-template";
+import { catalogTemplate } from "./catalog-invoice";
 const vaultSchema = z.object({
   pfx: z.string().min(16).max(800000),
   password: z.string().max(512),
@@ -131,6 +132,24 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
     throw new BadRequestException("Configure o certificado A1 da loja.");
   const vault = unseal(data.sealed, shop),
     config = data.config;
+  if (body.action === "sequence") {
+    const input = z
+      .object({
+        model: z.union([z.literal(55), z.literal(65)]),
+        series: z.number().int().min(1).max(999),
+        next: z.number().int().min(1).max(999999999),
+      })
+      .parse(body);
+    const changed = await db.$transaction(async (tx) => {
+      await scope(tx, shop);
+      return tx.$executeRaw`INSERT INTO fiscal_sequences(shop,model,environment,series,next_number) VALUES(${shop},${input.model},${Number(vault.environment)},${input.series},${input.next}) ON CONFLICT(shop,model,environment) DO UPDATE SET next_number=excluded.next_number WHERE fiscal_sequences.series=excluded.series AND fiscal_sequences.next_number<=excluded.next_number`;
+    });
+    if (!changed)
+      throw new BadRequestException(
+        "Série já configurada. A numeração só pode avançar.",
+      );
+    return { saved: true };
+  }
   if (body.action === "template") {
     const xml = z.string().max(1500000).parse(body.xml),
       n = templateInfo(xml),
@@ -234,11 +253,11 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
           xml = z.string().min(20).max(1500000).parse(body.xml);
         } else {
           const [profile] = await tx.$queryRaw<
-            { template: string; next_number: number }[]
-          >`UPDATE fiscal_templates SET next_number=next_number+1 WHERE shop=${shop} AND model=${model} AND environment=${env} AND next_number<=999999999 RETURNING template,next_number-1 AS next_number`;
+            { series: number; next_number: number }[]
+          >`UPDATE fiscal_sequences SET next_number=next_number+1 WHERE shop=${shop} AND model=${model} AND environment=${env} AND next_number<=999999999 RETURNING series,next_number-1 AS next_number`;
           if (!profile)
             throw new BadRequestException(
-              "Configure o modelo fiscal e a numeração para este ambiente.",
+              "Configure a série e a numeração para este ambiente.",
             );
           const recipient =
             model === 55
@@ -260,7 +279,7 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
                   .parse(body.recipient)
               : null;
           xml = buildInvoice(
-            profile.template,
+            catalogTemplate(config, model, profile.series, products),
             profile.next_number,
             env,
             items,
