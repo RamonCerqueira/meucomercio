@@ -56,6 +56,7 @@ import { brand, Shop, Chart, Stats, money } from "./visual";
 import type { Product, Contact, Entry as DbEntry } from "@prisma/client";
 type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
   fiscalModel?: 55 | 65;
+  fiscalAdditional?: number;
   created: string;
   items: {
     id: number;
@@ -63,7 +64,7 @@ type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
     cost: number;
     price: number;
     rebate?: number;
-    fiscalQuote?: { model: 55 | 65 };
+    fiscalQuote?: { model: 55 | 65; extra?: number };
     category?: string;
     name: string;
   }[];
@@ -399,6 +400,9 @@ export default function Home() {
     [period, range] = useState(1);
   const [queue, queued] = useState<Ticket[]>([]),
     [offline, disconnect] = useState(false);
+  useEffect(() => {
+    if (modal !== "Venda") setFiscalSelection(null);
+  }, [modal]);
   const refreshed = useRef(0);
   useEffect(() => {
     const check = () => disconnect(!navigator.onLine);
@@ -2801,6 +2805,18 @@ export default function Home() {
                     />
                   )}
                 <h3>{shop}</h3>
+                {!!(
+                  ref.fiscalAdditional || ref.items[0]?.fiscalQuote?.extra
+                ) && (
+                  <p>
+                    Tributos adicionais ·{" "}
+                    {money(
+                      ref.fiscalAdditional ||
+                        ref.items[0]?.fiscalQuote?.extra ||
+                        0,
+                    )}
+                  </p>
+                )}
                 {data.terminal && (
                   <small>
                     {data.terminal.name} · {data.me.name}

@@ -664,6 +664,7 @@ class Store {
       return {
         ...receipt,
         fiscalModel: (items as any[])[0]?.fiscalQuote?.model,
+        fiscalAdditional: (items as any[])[0]?.fiscalQuote?.extra,
         items: (
           items as {
             id: number;
