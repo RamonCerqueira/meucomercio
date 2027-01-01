@@ -144,12 +144,14 @@ export function Issue({
   identity,
   sale,
   admin,
+  initialModel = 65,
 }: {
   identity: string;
   sale: number;
   admin: boolean;
+  initialModel?: 55 | 65;
 }) {
-  const [model, select] = useState(65),
+  const [model, select] = useState<number>(initialModel),
     [xml, load] = useState(""),
     [busy, lock] = useState(false),
     [message, tell] = useState(""),

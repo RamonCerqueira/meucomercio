@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import { fiscal } from "./fiscal";
 import { authority } from "./issuance";
+import { previewTax } from "./fiscal-checkout";
 import { allowed, schedule, syncHealthy } from "./license";
 import "dotenv/config";
 import {
@@ -173,6 +174,8 @@ class Store {
   }
   @Post("fiscal") async fiscalWrite(@Req() r: any) {
     try {
+      if (r.body?.action === "quote")
+        return await previewTax(db, auth(r), r.body);
       if (
         [
           "issue",
@@ -660,6 +663,7 @@ class Store {
       const { requestHash, requestId, margin, items, ...receipt } = saved;
       return {
         ...receipt,
+        fiscalModel: (items as any[])[0]?.fiscalQuote?.model,
         items: (
           items as {
             id: number;

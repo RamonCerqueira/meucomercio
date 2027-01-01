@@ -10,6 +10,8 @@ import {
 } from "./catalog";
 import { z } from "zod";
 import { productFiscal } from "./product-fiscal";
+import { checkoutTax } from "./fiscal-checkout";
+import { fiscalCheckout, type TaxSnapshot } from "./tax-calculation";
 import { readDraft, deleteDraft } from "./draft";
 import { createHash } from "node:crypto";
 import { ForbiddenException } from "@nestjs/common";
@@ -69,6 +71,7 @@ const action = z.discriminatedUnion("kind", [
   product.extend({ kind: z.literal("Edição"), id: positive }),
   z.object({
     kind: z.literal("Venda"),
+    fiscalCheckout: fiscalCheckout.optional(),
     method: z.enum([...method.options, "Fiado"]),
     contact: positive.optional(),
     due: due.optional(),
@@ -335,6 +338,7 @@ export function save(
         location?: string;
         unit?: string;
         sku?: string;
+        fiscalQuote?: TaxSnapshot;
       }[] = [];
       if (a.kind === "Lista") {
         if (!actor.admin) throw new ForbiddenException();
@@ -843,6 +847,19 @@ export function save(
       if (a.kind === "Venda") {
         amount -= discount;
         margin -= discount;
+        if (a.fiscalCheckout) {
+          const quote = await checkoutTax(tx, identity.shop, {
+            checkout: a.fiscalCheckout,
+            items: a.items,
+            discount: a.discount,
+          });
+          if (quote.total !== a.fiscalCheckout.expected)
+            throw new Invalid(
+              "Total fiscal mudou. Recalcule os impostos antes de confirmar.",
+            );
+          items[0].fiscalQuote = quote;
+          amount = quote.total;
+        }
         if (
           amount <= 0 ||
           a.partial >= amount ||

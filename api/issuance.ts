@@ -12,6 +12,8 @@ import { z } from "zod";
 import { member, scope, type Identity } from "./team";
 import { templateInfo, buildInvoice } from "./fiscal-template";
 import { catalogTemplate } from "./catalog-invoice";
+import { advancedInvoice } from "./advanced-invoice";
+import type { TaxSnapshot } from "./tax-calculation";
 const vaultSchema = z.object({
   pfx: z.string().min(16).max(800000),
   password: z.string().max(512),
@@ -243,6 +245,7 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
           price: number;
           name: string;
           rebate?: number;
+          fiscalQuote?: TaxSnapshot;
         }[];
         const products = await tx.product.findMany({
           where: { shop, id: { in: items.map((i) => i.id) } },
@@ -259,8 +262,14 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
             throw new BadRequestException(
               "Configure a série e a numeração para este ambiente.",
             );
-          const recipient =
-            model === 55
+          const snapshot = items[0].fiscalQuote;
+          if (snapshot && snapshot.model !== model)
+            throw new BadRequestException(
+              "Escolha o modelo fiscal calculado na venda.",
+            );
+          const recipient = snapshot
+            ? snapshot.recipient
+            : model === 55
               ? z
                   .object({
                     cnpj: z.string().regex(/^\d{14}$/),
@@ -278,16 +287,28 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
                   })
                   .parse(body.recipient)
               : null;
-          xml = buildInvoice(
-            catalogTemplate(config, model, profile.series, products),
-            profile.next_number,
-            env,
-            items,
-            products,
-            receipt.amount,
-            receipt.payments as Record<string, number>,
-            recipient,
-          );
+          xml = snapshot
+            ? advancedInvoice(
+                config,
+                model,
+                profile.series,
+                profile.next_number,
+                env,
+                items,
+                products,
+                receipt.payments as Record<string, number>,
+                snapshot,
+              )
+            : buildInvoice(
+                catalogTemplate(config, model, profile.series, products),
+                profile.next_number,
+                env,
+                items,
+                products,
+                receipt.amount,
+                receipt.payments as Record<string, number>,
+                recipient,
+              );
         }
         if (
           /<!DOCTYPE|<!ENTITY/i.test(xml) ||
@@ -312,7 +333,8 @@ export async function authority(db: PrismaClient, user: Identity, body: any) {
           n.ide?.mod !== String(model) ||
           n.ide?.tpAmb !== String(env) ||
           n.ide?.tpNF !== "1" ||
-          Math.round(Number(n.total?.ICMSTot?.vNF) * 100) !== receipt.amount
+          Math.round(Number(n.total?.vNFTot ?? n.total?.ICMSTot?.vNF) * 100) !==
+            receipt.amount
         )
           throw new BadRequestException(
             "Confira emitente, ambiente, modelo e valor total do XML de saída.",

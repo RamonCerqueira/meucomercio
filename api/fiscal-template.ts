@@ -209,16 +209,17 @@ export function buildInvoice(
   if (model === "55") {
     if (
       !recipient ||
-      !/^\d{14}$/.test(recipient.cnpj) ||
+      !/^\d{11}(\d{3})?$/.test(recipient.cnpj) ||
       !recipient.name ||
-      !recipient.address ||
-      recipient.address.UF !== n.emit.enderEmit.UF
+      !recipient.address
     )
       invalid(
         "Informe os dados completos do destinatário da NF-e de venda interna.",
       );
     dest = {
-      CNPJ: recipient.cnpj,
+      ...(recipient.cnpj.length === 11
+        ? { CPF: recipient.cnpj }
+        : { CNPJ: recipient.cnpj }),
       xNome:
         env === 2
           ? "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL"
@@ -228,6 +229,7 @@ export function buildInvoice(
       ...(recipient.ie ? { IE: recipient.ie } : {}),
     };
   }
+  if (dest && recipient.address.UF !== n.emit.enderEmit.UF) ide.idDest = "2";
   return builder.build({
     NFe: {
       "@_xmlns": "http://www.portalfiscal.inf.br/nfe",

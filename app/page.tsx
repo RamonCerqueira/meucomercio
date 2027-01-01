@@ -2,6 +2,7 @@
 import { LiveCounters } from "./live-counters";
 import { Fiscal } from "./fiscal";
 import { ProductFiscal } from "./product-fiscal";
+import { FiscalCheckout, type FiscalSelection } from "./fiscal-checkout";
 import { Issue } from "./issuance";
 import { ClosedCounters } from "./closed-counters";
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
@@ -54,6 +55,7 @@ import {
 import { brand, Shop, Chart, Stats, money } from "./visual";
 import type { Product, Contact, Entry as DbEntry } from "@prisma/client";
 type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
+  fiscalModel?: 55 | 65;
   created: string;
   items: {
     id: number;
@@ -61,6 +63,7 @@ type Entry = Omit<DbEntry, "created" | "items" | "payments"> & {
     cost: number;
     price: number;
     rebate?: number;
+    fiscalQuote?: { model: 55 | 65 };
     category?: string;
     name: string;
   }[];
@@ -379,6 +382,7 @@ export default function Home() {
     [filter, choose] = useState("Todos"),
     [cart, change] = useState<Record<number, number>>({}),
     [method, pay] = useState("Pix"),
+    [fiscalSelection, setFiscalSelection] = useState<FiscalSelection>(null),
     [from, start] = useState(ago(29)),
     [to, end] = useState(day),
     [dark, theme] = useState(false),
@@ -507,6 +511,7 @@ export default function Home() {
           if (data && !navigator.onLine) {
             if (
               done ||
+              fiscalSelection ||
               modal !== "Venda" ||
               method !== "Dinheiro" ||
               second ||
@@ -691,6 +696,7 @@ export default function Home() {
     split("");
     divide(0);
     give(0);
+    setFiscalSelection(null);
     setCost(p?.cost || 0);
   }
   useEffect(() => {
@@ -770,6 +776,9 @@ export default function Home() {
       }
     if (modal === "Venda")
       Object.assign(f, {
+        ...(fiscalSelection
+          ? { fiscalCheckout: fiscalSelection.checkout }
+          : {}),
         method,
         discount,
         second: second || undefined,
@@ -897,8 +906,9 @@ export default function Home() {
       : [];
   const lines = products.filter((p) => cart[p.id]);
   const subtotal = lines.reduce((n, p) => n + cart[p.id] * p.price, 0);
-  const total =
-    subtotal - discount - lines.reduce((n, p) => n + (rebates[p.id] || 0), 0);
+  const total = fiscalSelection?.ready
+    ? fiscalSelection.total
+    : subtotal - discount - lines.reduce((n, p) => n + (rebates[p.id] || 0), 0);
   const dictionaries = (field: ListKey) =>
     listCatalog(
       field,
@@ -2439,6 +2449,21 @@ export default function Home() {
             )}
             {modal === "Venda" && (
               <>
+                {(data.shop.document?.length === 14 ||
+                  data.shop.fiscalCompany) && (
+                  <FiscalCheckout
+                    identity={owner}
+                    items={lines.map((p) => ({
+                      id: p.id,
+                      q: cart[p.id],
+                      price: p.price,
+                      rebate: rebates[p.id] || 0,
+                    }))}
+                    discount={discount}
+                    admin={data.me.admin}
+                    onChange={setFiscalSelection}
+                  />
+                )}
                 <p>
                   {lines.length} itens · {money(subtotal)}
                 </p>
@@ -2769,6 +2794,9 @@ export default function Home() {
                       key={ref.id}
                       identity={owner}
                       sale={ref.id}
+                      initialModel={
+                        ref.fiscalModel || ref.items[0]?.fiscalQuote?.model
+                      }
                       admin={data.me.admin}
                     />
                   )}
@@ -2869,7 +2897,15 @@ export default function Home() {
             )}
             {error && <p role="alert">{error}</p>}
             {modal !== "Comprovante" && (
-              <button className="wide" disabled={busy}>
+              <button
+                className="wide"
+                disabled={
+                  busy ||
+                  (modal === "Venda" &&
+                    !!fiscalSelection &&
+                    !fiscalSelection.ready)
+                }
+              >
                 {busy ? "Salvando…" : "Confirmar"}
               </button>
             )}
